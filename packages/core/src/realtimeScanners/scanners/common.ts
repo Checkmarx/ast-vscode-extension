@@ -38,8 +38,6 @@ export function logScanResults(engine: string, severities: unknown[], filePath?:
         type: TELEMETRY_TYPE.scan,
         subType: TELEMETRY_SUB_TYPE.scanTriggered,
         engine,
-        // Highest severity found, empty for a clean scan.
-        problemSeverity: SEVERITY_LABELS.find((label) => counts[label] > 0) ?? "",
         totalCount: total,
         status: "Success",
         statusResult: formatSeverityCounts(counts),

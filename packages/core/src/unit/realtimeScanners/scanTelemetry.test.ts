@@ -63,7 +63,6 @@ describe("scan telemetry", () => {
         eventType: "Scan",
         subType: "scantriggerd",
         engine: "Asca",
-        problemSeverity: "High",
         totalCount: 5,
         status: "Success",
         statusResult: "Critical=0, High=2, Medium=1, Low=1, Info=1",
@@ -77,7 +76,6 @@ describe("scan telemetry", () => {
       logScanResults("Oss", ["OK", "Malicious", "Critical", "OK", "Low"]);
       await flushPromises();
       expect(stub.firstCall.args[0]).to.include({
-        problemSeverity: "Critical",
         totalCount: 3,
         statusResult: "Critical=2, High=0, Medium=0, Low=1, Info=0",
       });
@@ -89,7 +87,6 @@ describe("scan telemetry", () => {
       await flushPromises();
       expect(stub.callCount).to.equal(1);
       expect(stub.firstCall.args[0]).to.include({
-        problemSeverity: "",
         totalCount: 0,
         statusResult: "Critical=0, High=0, Medium=0, Low=0, Info=0",
       });
