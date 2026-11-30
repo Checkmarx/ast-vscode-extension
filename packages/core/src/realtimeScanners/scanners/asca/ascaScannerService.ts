@@ -11,6 +11,7 @@ import fs from "fs";
 import { IgnoreFileManager } from "../../common/ignoreFileManager";
 import { logScanResults } from "../common";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { getSeverityThreshold } from "../../../utils/severityThreshold";
 
 export class AscaScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -102,7 +103,7 @@ export class AscaScannerService extends BaseScannerService {
 			const ignoreManager = IgnoreFileManager.getInstance();
 			ignoreManager.setScannedFilePath(filePath, tempFilePath);
 
-			const fullScanResults = await cx.scanAsca(tempFilePath, "");
+			const fullScanResults = await cx.scanAsca(tempFilePath, "", getSeverityThreshold());
 
 			if (fullScanResults.error) {
 				logs.warn("ASCA Warning: " + (fullScanResults.error.description ?? fullScanResults.error));

@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { Logs } from "../../models/logs";
-import { IScannerCommand } from "../common/types";
+import { IScannerCommand, IScannerConfig, IScannerService } from "../common/types";
 import { ConfigurationManager } from "../configuration/configurationManager";
 import { OssScannerCommand } from "./oss/ossScannerCommand";
 import { SecretsScannerCommand } from "./secrets/secretsScannerCommand";
@@ -12,6 +12,7 @@ import { constants } from "../../utils/common/constants";
 export class ScannerRegistry {
   private scanners: Map<string, IScannerCommand> = new Map();
   private configManager: ConfigurationManager;
+  private logs: Logs;
 
   constructor(
     context: vscode.ExtensionContext,
@@ -19,6 +20,7 @@ export class ScannerRegistry {
     configManager: ConfigurationManager
   ) {
     this.configManager = configManager;
+    this.logs = logs;
 
     // Register all scanners here
     this.registerScanner(constants.ossRealtimeScannerEngineName, new OssScannerCommand(context, logs, configManager));
@@ -35,6 +37,29 @@ export class ScannerRegistry {
   async activateAllScanners(): Promise<void> {
     for (const scanner of this.scanners.values()) {
       await scanner.register();
+    }
+  }
+
+  /**
+   * Re-runs every enabled scanner on the open documents, e.g. after the severity threshold changed.
+   */
+  async rescanOpenDocuments(): Promise<void> {
+    for (const command of this.scanners.values()) {
+      const service = (command as unknown as { getScannerService?: () => IScannerService }).getScannerService?.();
+      if (!service || !this.configManager.isScannerActive((service as unknown as { config: IScannerConfig }).config)) {
+        continue;
+      }
+      for (const document of vscode.workspace.textDocuments) {
+        if (!service.shouldScanFile(document)) {
+          continue;
+        }
+        try {
+          await service.scan(document, this.logs);
+        } catch (error) {
+          this.logs.warn(`Failed to rescan ${document.uri.fsPath} after the severity threshold changed.`);
+          console.error(error);
+        }
+      }
     }
   }
 

@@ -12,6 +12,7 @@ import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/di
 import { cx } from "../../../cx";
 import { logScanResults } from "../common";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { getSeverityThreshold } from "../../../utils/severityThreshold";
 
 export class SecretsScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -105,11 +106,11 @@ export class SecretsScannerService extends BaseScannerService {
 			}
 			const ignoredPackagesFile = ignoreManager.getIgnoredPackagesTempFile();
 
-			const scanResults = await cx.secretsScanResults(tempFilePath, ignoredPackagesFile || "");
+			const scanResults = await cx.secretsScanResults(tempFilePath, ignoredPackagesFile || "", getSeverityThreshold());
 
 			let fullScanResults: CxSecretsResult[] = scanResults;
 			if (ignoreManager.getIgnoredPackagesCount() > 0) {
-				fullScanResults = await cx.secretsScanResults(tempFilePath, "");
+				fullScanResults = await cx.secretsScanResults(tempFilePath, "", getSeverityThreshold());
 			}
 
 			ignoreManager.removeMissingSecrets(fullScanResults, filePath);

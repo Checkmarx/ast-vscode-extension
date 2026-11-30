@@ -15,6 +15,7 @@ import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/di
 import { IgnoreFileManager } from "../../common/ignoreFileManager";
 import { logScanResults } from "../common";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { getSeverityThreshold } from "../../../utils/severityThreshold";
 
 export class IacScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -144,11 +145,11 @@ export class IacScannerService extends BaseScannerService {
 				? ignoreManager.getIgnoredPackagesTempFile()
 				: undefined;
 
-			const scanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), ignoredPackagesFile || "");
+			const scanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), ignoredPackagesFile || "", getSeverityThreshold());
 
 			let fullScanResults = scanResults;
 			if (ignoreManager.getIgnoredPackagesCount() > 0) {
-				fullScanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), "");
+				fullScanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), "", getSeverityThreshold());
 			}
 
 			logScanResults("iac", fullScanResults);

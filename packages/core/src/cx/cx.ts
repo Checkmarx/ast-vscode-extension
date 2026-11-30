@@ -23,6 +23,22 @@ import { AuthService } from "../services/authService";
 import CxOssResult from "@checkmarx/ast-cli-javascript-wrapper/dist/main/oss/CxOss";
 import CxSecretsResult from "@checkmarx/ast-cli-javascript-wrapper/dist/main/secrets/CxSecrets";
 import { getMessages } from "../config/extensionMessages";
+import { filterBySeverity, filterPackageResultsBySeverity } from "../utils/severityThreshold";
+
+/**
+ * The installed @checkmarx/ast-cli-javascript-wrapper version predates the `severityThreshold` parameter
+ * (and the underlying CLI's `--severity-threshold` flag). This augments the call sites below so the extension
+ * forwards the threshold to the CLI as soon as the wrapper dependency is bumped to a version that supports it,
+ * without waiting on that publish first. Remove this cast once @checkmarx/ast-cli-javascript-wrapper's own
+ * CxWrapper type declares the parameter.
+ */
+type ScanMethodsWithSeverityThreshold = {
+    scanAsca(sourceFile: string, updateVersion?: boolean, ignoredFilePath?: string, severityThreshold?: string): Promise<CxCommandOutput>;
+    ossScanResults(sourceFile: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxCommandOutput>;
+    containersRealtimeScanResults(sourceFile: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxCommandOutput>;
+    iacRealtimeScanResults(sourceFile: string, engine: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxCommandOutput>;
+    secretsScanResults(sourceFile: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxCommandOutput>;
+};
 
 export class Cx implements CxPlatform {
     private context: vscode.ExtensionContext;
@@ -813,79 +829,83 @@ export class Cx implements CxPlatform {
         return errorRes;
     }
 
-    async scanAsca(sourcePath: string, ignorePath: string): Promise<CxAsca> {
+    async scanAsca(sourcePath: string, ignorePath: string, severityThreshold?: string): Promise<CxAsca> {
         let config = await this.getAstConfiguration();
         if (!config) {
             config = new CxConfig();
         }
         const cx = new CxWrapper(config);
-        const scans = await cx.scanAsca(sourcePath, false, ignorePath);
+        const scans = await (cx as unknown as ScanMethodsWithSeverityThreshold).scanAsca(sourcePath, false, ignorePath, severityThreshold);
         if (scans.payload && scans.exitCode === 0) {
-            return scans.payload[0];
+            const result: CxAsca = scans.payload[0];
+            if (result?.scanDetails) {
+                result.scanDetails = filterBySeverity(result.scanDetails, severityThreshold, d => d.severity);
+            }
+            return result;
         } else {
             return this.getAscaError(scans.status, "Fail to call ASCA scan");
         }
     }
 
-    async scanContainers(sourcePath: string, ignoredFilePath?: string): Promise<CxOssResult[]> {
+    async scanContainers(sourcePath: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxOssResult[]> {
         let config = await this.getAstConfiguration();
         if (!config) {
             config = new CxConfig();
         }
         const cx = new CxWrapper(config);
 
-        const scans = await cx.containersRealtimeScanResults(sourcePath, ignoredFilePath);
+        const scans = await (cx as unknown as ScanMethodsWithSeverityThreshold).containersRealtimeScanResults(sourcePath, ignoredFilePath, severityThreshold);
         if (scans.payload && scans.exitCode === 0) {
-            return scans.payload[0];
+            return filterPackageResultsBySeverity(scans.payload[0], severityThreshold);
         } else {
             throw new Error(scans.status);
         }
     }
 
-    async ossScanResults(sourcePath: string, ignoredFilePath?: string): Promise<CxOssResult[]> {
+    async ossScanResults(sourcePath: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxOssResult[]> {
         let config = await this.getAstConfiguration();
         if (!config) {
             config = new CxConfig();
         }
 
         const cx = new CxWrapper(config);
-        const scans = await cx.ossScanResults(sourcePath, ignoredFilePath);
+        const scans = await (cx as unknown as ScanMethodsWithSeverityThreshold).ossScanResults(sourcePath, ignoredFilePath, severityThreshold);
 
         if (scans.payload && scans.exitCode === 0) {
-            return scans.payload[0];
+            return filterPackageResultsBySeverity(scans.payload[0], severityThreshold);
         } else {
             throw new Error(scans.status);
         }
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async iacScanResults(sourcePath: string, containersManagementTool: string, ignoredFilePath?: string): Promise<any[]> {
+    async iacScanResults(sourcePath: string, containersManagementTool: string, ignoredFilePath?: string, severityThreshold?: string): Promise<any[]> {
         let config = await this.getAstConfiguration();
         if (!config) {
             config = new CxConfig();
         }
 
         const cx = new CxWrapper(config);
-        const scans = await cx.iacRealtimeScanResults(sourcePath, containersManagementTool, ignoredFilePath);
+        const scans = await (cx as unknown as ScanMethodsWithSeverityThreshold).iacRealtimeScanResults(sourcePath, containersManagementTool, ignoredFilePath, severityThreshold);
 
         if (scans.payload && scans.exitCode === 0) {
-            return scans.payload[0];
+            return filterBySeverity(scans.payload[0], severityThreshold, r => r.severity);
         } else {
             throw new Error(scans.status);
         }
     }
 
-    async secretsScanResults(sourcePath: string, ignoredFilePath?: string): Promise<CxSecretsResult[]> {
+    async secretsScanResults(sourcePath: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxSecretsResult[]> {
         let config = await this.getAstConfiguration();
         if (!config) {
             config = new CxConfig();
         }
 
         const cx = new CxWrapper(config);
-        const scans = await cx.secretsScanResults(sourcePath, ignoredFilePath);
+        const scans = await (cx as unknown as ScanMethodsWithSeverityThreshold).secretsScanResults(sourcePath, ignoredFilePath, severityThreshold);
 
         if (scans.payload && scans.exitCode === 0) {
-            return scans.payload[0];
+            return filterBySeverity(scans.payload[0], severityThreshold, r => r.severity);
         } else {
             throw new Error(scans.status);
         }

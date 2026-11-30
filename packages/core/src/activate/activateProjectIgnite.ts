@@ -1,3 +1,4 @@
+import { SEVERITY_THRESHOLD_SETTING } from "../utils/severityThreshold";
 import * as vscode from 'vscode';
 import { Logs } from '../models/logs';
 import { constants } from '../utils/common/constants';
@@ -97,6 +98,11 @@ async function setupRealtimeScanners(context: vscode.ExtensionContext, logs: Log
     await scannerRegistry.activateAllScanners();
 
     const configListener = configManager.registerConfigChangeListener((section) => {
+        if (section(SEVERITY_THRESHOLD_SETTING)) {
+            scannerRegistry.rescanOpenDocuments();
+            return;
+        }
+
         const ossEffected = section(`${constants.getOssRealtimeScanner()}.${constants.activateOssRealtimeScanner}`);
         if (ossEffected) {
             scannerRegistry.getScanner(constants.ossRealtimeScannerEngineName)?.register();

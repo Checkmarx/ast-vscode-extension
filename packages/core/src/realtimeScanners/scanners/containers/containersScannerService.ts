@@ -13,6 +13,7 @@ import { minimatch } from "minimatch";
 import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/dist/main/containersRealtime/CxRealtimeEngineStatus";
 import { IgnoreFileManager } from "../../common/ignoreFileManager";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { getSeverityThreshold } from "../../../utils/severityThreshold";
 
 export class ContainersScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -173,13 +174,13 @@ export class ContainersScannerService extends BaseScannerService {
 			const ignoreManager = IgnoreFileManager.getInstance();
 			ignoreManager.setScannedFilePath(filePath, tempFilePath);
 
-			const unfiltered = await cx.scanContainers(tempFilePath, "");
+			const unfiltered = await cx.scanContainers(tempFilePath, "", getSeverityThreshold());
 			this.lastFullScanResults = unfiltered as CxContainerRealtimeResult[];
 
 			const ignoredPackagesFile = ignoreManager.getIgnoredPackagesCount() > 0
 				? ignoreManager.getIgnoredPackagesTempFile()
 				: undefined;
-			const scanResults = await cx.scanContainers(tempFilePath, ignoredPackagesFile || "");
+			const scanResults = await cx.scanContainers(tempFilePath, ignoredPackagesFile || "", getSeverityThreshold());
 
 			this.updateProblems(scanResults, document.uri, this.lastFullScanResults);
 		} catch (error) {
