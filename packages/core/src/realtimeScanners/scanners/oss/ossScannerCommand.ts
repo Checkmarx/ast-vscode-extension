@@ -151,7 +151,7 @@ export class OssScannerCommand extends BaseScannerCommand {
     return `${severityDisplayItems.join("")}\n\n\n`;
   }
 
-  private async scanAllManifestFilesInWorkspace() {
+  public async scanAllManifestFilesInWorkspace() {
     for (const pattern of constants.supportedManifestFilePatterns) {
       const uris = await vscode.workspace.findFiles(pattern);
       for (const uri of uris) {

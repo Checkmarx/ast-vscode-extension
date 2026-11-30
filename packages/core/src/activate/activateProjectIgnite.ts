@@ -99,7 +99,10 @@ async function setupRealtimeScanners(context: vscode.ExtensionContext, logs: Log
 
     const configListener = configManager.registerConfigChangeListener((section) => {
         if (section(SEVERITY_THRESHOLD_SETTING)) {
-            scannerRegistry.rescanOpenDocuments();
+            scannerRegistry.rescanOpenDocuments().catch((error) => {
+                logs.warn("Failed to rescan after the severity threshold changed.");
+                console.error(error);
+            });
             return;
         }
 

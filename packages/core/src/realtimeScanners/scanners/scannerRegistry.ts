@@ -41,12 +41,17 @@ export class ScannerRegistry {
   }
 
   /**
-   * Re-runs every enabled scanner on the open documents, e.g. after the severity threshold changed.
+   * Re-runs every enabled scanner after the severity threshold changed: the OSS scanner rescans all manifest
+   * files in the workspace, every other scanner rescans the open documents.
    */
   async rescanOpenDocuments(): Promise<void> {
-    for (const command of this.scanners.values()) {
+    for (const [id, command] of this.scanners.entries()) {
       const service = (command as unknown as { getScannerService?: () => IScannerService }).getScannerService?.();
       if (!service || !this.configManager.isScannerActive((service as unknown as { config: IScannerConfig }).config)) {
+        continue;
+      }
+      if (id === constants.ossRealtimeScannerEngineName) {
+        await (command as OssScannerCommand).scanAllManifestFilesInWorkspace();
         continue;
       }
       for (const document of vscode.workspace.textDocuments) {
