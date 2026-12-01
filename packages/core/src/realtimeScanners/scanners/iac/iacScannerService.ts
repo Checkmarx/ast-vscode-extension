@@ -147,14 +147,17 @@ export class IacScannerService extends BaseScannerService {
 
 			const scanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), ignoredPackagesFile || "", getSeverityThreshold());
 
-			let fullScanResults = scanResults;
+			// The CLI returns only the findings at or above the severity threshold; the ignore list is maintained
+			// against an unfiltered scan so entries below the threshold are never removed
+			let unfilteredScanResults = scanResults;
 			if (ignoreManager.getIgnoredPackagesCount() > 0) {
-				fullScanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), "", getSeverityThreshold());
+				unfilteredScanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), "");
 			}
+			const fullScanResults = unfilteredScanResults;
 
 			logScanResults("iac", fullScanResults);
 
-			ignoreManager.removeMissingIac(fullScanResults, filePath);
+			ignoreManager.removeMissingIac(unfilteredScanResults, filePath);
 
 			this.updateProblems(scanResults, document.uri);
 

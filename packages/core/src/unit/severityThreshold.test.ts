@@ -3,8 +3,6 @@ import * as sinon from 'sinon';
 import { mock } from './mocks/vscode-mock';
 import {
     meetsSeverityThreshold,
-    filterBySeverity,
-    filterPackageResultsBySeverity,
     isVisibleForThreshold,
     getSeverityThreshold,
 } from '../utils/severityThreshold';
@@ -22,27 +20,6 @@ describe('severityThreshold', () => {
             expect(meetsSeverityThreshold('Low', 'Informational')).to.equal(true);
             expect(meetsSeverityThreshold('Info', 'Informational')).to.equal(true);
             expect(meetsSeverityThreshold('whatever', 'Low')).to.equal(false);
-        });
-    });
-
-    describe('filterBySeverity', () => {
-        it('keeps only items at or above the threshold', () => {
-            const items = [{ severity: 'Critical' }, { severity: 'High' }, { severity: 'Medium' }, { severity: 'Low' }];
-            expect(filterBySeverity(items, 'High', i => i.severity)).to.deep.equal(items.slice(0, 2));
-        });
-    });
-
-    describe('filterPackageResultsBySeverity', () => {
-        it('drops packages below the threshold, trims vulnerabilities, and keeps non-severity statuses', () => {
-            const results = [
-                { status: 'Critical', vulnerabilities: [{ severity: 'Critical' }, { severity: 'Low' }] },
-                { status: 'Medium', vulnerabilities: [{ severity: 'Medium' }] },
-                { status: 'Malicious', vulnerabilities: [] },
-                { status: 'OK', vulnerabilities: [] },
-            ];
-            const out = filterPackageResultsBySeverity(results, 'High');
-            expect(out.map(r => r.status)).to.deep.equal(['Critical', 'Malicious', 'OK']);
-            expect(out[0].vulnerabilities).to.deep.equal([{ severity: 'Critical' }]);
         });
     });
 

@@ -182,7 +182,7 @@ export class OssScannerService extends BaseScannerService {
       const scanResults = await cx.ossScanResults(mainTempPath, ignoredPackagesFile || "", getSeverityThreshold());
 
       const fullScanResults = IgnoreFileManager.getInstance().getIgnoredPackagesCount() > 0
-        ? await cx.ossScanResults(mainTempPath, "", getSeverityThreshold())
+        ? await cx.ossScanResults(mainTempPath, "")
         : undefined;
 
       this.updateProblems<CxOssResult[]>(scanResults, document.uri, fullScanResults);

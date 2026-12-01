@@ -23,22 +23,6 @@ import { AuthService } from "../services/authService";
 import CxOssResult from "@checkmarx/ast-cli-javascript-wrapper/dist/main/oss/CxOss";
 import CxSecretsResult from "@checkmarx/ast-cli-javascript-wrapper/dist/main/secrets/CxSecrets";
 import { getMessages } from "../config/extensionMessages";
-import { filterBySeverity, filterPackageResultsBySeverity } from "../utils/severityThreshold";
-
-/**
- * The installed @checkmarx/ast-cli-javascript-wrapper version predates the `severityThreshold` parameter
- * (and the underlying CLI's `--severity-threshold` flag). This augments the call sites below so the extension
- * forwards the threshold to the CLI as soon as the wrapper dependency is bumped to a version that supports it,
- * without waiting on that publish first. Remove this cast once @checkmarx/ast-cli-javascript-wrapper's own
- * CxWrapper type declares the parameter.
- */
-type ScanMethodsWithSeverityThreshold = {
-    scanAsca(sourceFile: string, updateVersion?: boolean, ignoredFilePath?: string, severityThreshold?: string): Promise<CxCommandOutput>;
-    ossScanResults(sourceFile: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxCommandOutput>;
-    containersRealtimeScanResults(sourceFile: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxCommandOutput>;
-    iacRealtimeScanResults(sourceFile: string, engine: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxCommandOutput>;
-    secretsScanResults(sourceFile: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxCommandOutput>;
-};
 
 export class Cx implements CxPlatform {
     private context: vscode.ExtensionContext;
@@ -835,13 +819,9 @@ export class Cx implements CxPlatform {
             config = new CxConfig();
         }
         const cx = new CxWrapper(config);
-        const scans = await (cx as unknown as ScanMethodsWithSeverityThreshold).scanAsca(sourcePath, false, ignorePath, severityThreshold);
+        const scans = await cx.scanAsca(sourcePath, false, ignorePath, severityThreshold);
         if (scans.payload && scans.exitCode === 0) {
-            const result: CxAsca = scans.payload[0];
-            if (result?.scanDetails) {
-                result.scanDetails = filterBySeverity(result.scanDetails, severityThreshold, d => d.severity);
-            }
-            return result;
+            return scans.payload[0];
         } else {
             return this.getAscaError(scans.status, "Fail to call ASCA scan");
         }
@@ -854,9 +834,9 @@ export class Cx implements CxPlatform {
         }
         const cx = new CxWrapper(config);
 
-        const scans = await (cx as unknown as ScanMethodsWithSeverityThreshold).containersRealtimeScanResults(sourcePath, ignoredFilePath, severityThreshold);
+        const scans = await cx.containersRealtimeScanResults(sourcePath, ignoredFilePath, severityThreshold);
         if (scans.payload && scans.exitCode === 0) {
-            return filterPackageResultsBySeverity(scans.payload[0], severityThreshold);
+            return scans.payload[0];
         } else {
             throw new Error(scans.status);
         }
@@ -869,10 +849,10 @@ export class Cx implements CxPlatform {
         }
 
         const cx = new CxWrapper(config);
-        const scans = await (cx as unknown as ScanMethodsWithSeverityThreshold).ossScanResults(sourcePath, ignoredFilePath, severityThreshold);
+        const scans = await cx.ossScanResults(sourcePath, ignoredFilePath, severityThreshold);
 
         if (scans.payload && scans.exitCode === 0) {
-            return filterPackageResultsBySeverity(scans.payload[0], severityThreshold);
+            return scans.payload[0];
         } else {
             throw new Error(scans.status);
         }
@@ -886,10 +866,10 @@ export class Cx implements CxPlatform {
         }
 
         const cx = new CxWrapper(config);
-        const scans = await (cx as unknown as ScanMethodsWithSeverityThreshold).iacRealtimeScanResults(sourcePath, containersManagementTool, ignoredFilePath, severityThreshold);
+        const scans = await cx.iacRealtimeScanResults(sourcePath, containersManagementTool, ignoredFilePath, severityThreshold);
 
         if (scans.payload && scans.exitCode === 0) {
-            return filterBySeverity(scans.payload[0], severityThreshold, r => r.severity);
+            return scans.payload[0];
         } else {
             throw new Error(scans.status);
         }
@@ -902,10 +882,10 @@ export class Cx implements CxPlatform {
         }
 
         const cx = new CxWrapper(config);
-        const scans = await (cx as unknown as ScanMethodsWithSeverityThreshold).secretsScanResults(sourcePath, ignoredFilePath, severityThreshold);
+        const scans = await cx.secretsScanResults(sourcePath, ignoredFilePath, severityThreshold);
 
         if (scans.payload && scans.exitCode === 0) {
-            return filterBySeverity(scans.payload[0], severityThreshold, r => r.severity);
+            return scans.payload[0];
         } else {
             throw new Error(scans.status);
         }

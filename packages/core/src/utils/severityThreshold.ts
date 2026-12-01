@@ -30,44 +30,6 @@ export function meetsSeverityThreshold(severity: string | undefined, threshold: 
   return severityRank(severity) <= severityRank(threshold);
 }
 
-export function filterBySeverity<T>(items: T[] | undefined, threshold: string | undefined, getSeverity: (item: T) => string | undefined): T[] {
-  if (!Array.isArray(items)) {
-    return items as unknown as T[];
-  }
-  return items.filter(item => meetsSeverityThreshold(getSeverity(item), threshold));
-}
-
-/**
- * Filters OSS / Containers results, whose status is the highest severity of their vulnerabilities.
- * Packages with a severity status below the threshold are dropped; the rest keep only qualifying vulnerabilities.
- * Malicious, OK and Unknown statuses are not severities and are kept as they are.
- */
-export function filterPackageResultsBySeverity<T extends { status?: string; vulnerabilities?: Array<{ severity?: string }> }>(
-  results: T[] | undefined,
-  threshold: string | undefined
-): T[] {
-  if (!Array.isArray(results)) {
-    return results as unknown as T[];
-  }
-  const severityStatuses = ["critical", "high", "medium", "low"];
-  const filtered: T[] = [];
-  for (const result of results) {
-    const status = (result.status ?? "").toLowerCase();
-    if (!severityStatuses.includes(status)) {
-      filtered.push(result);
-      continue;
-    }
-    if (!meetsSeverityThreshold(result.status, threshold)) {
-      continue;
-    }
-    filtered.push({
-      ...result,
-      vulnerabilities: filterBySeverity(result.vulnerabilities, threshold, v => v.severity),
-    });
-  }
-  return filtered;
-}
-
 /**
  * Visibility rule for already-stored entries (e.g. the Ignored Vulnerabilities view):
  * Malicious is always shown, entries without a recognizable severity are kept, the rest follow the threshold.
