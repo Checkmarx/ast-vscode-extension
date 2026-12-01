@@ -1053,8 +1053,8 @@
           "Checkmarx.Severity Threshold": {
             "type": "string",
             "order": 7,
-            "description": "Choose the lowest severity that Dev Assist should scan for. Vulnerabilities at this severity and above are included. Default: High.",
-            "markdownDescription": "Choose the lowest severity that Dev Assist should scan for. Vulnerabilities at this severity and above are included. Default: High.",
+            "description": "Select the minimum severity for Dev Assist scans. Vulnerabilities at or above the selected level will be included in the scan results. (Default: High)",
+            "markdownDescription": "Select the minimum severity for Dev Assist scans. Vulnerabilities at or above the selected level will be included in the scan results. (Default: High)",
             "enum": [
               "Critical",
               "High",
