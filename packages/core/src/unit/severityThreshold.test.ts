@@ -1,10 +1,12 @@
 import { expect } from 'chai';
-import './mocks/vscode-mock';
+import * as sinon from 'sinon';
+import { mock } from './mocks/vscode-mock';
 import {
     meetsSeverityThreshold,
     filterBySeverity,
     filterPackageResultsBySeverity,
     isVisibleForThreshold,
+    getSeverityThreshold,
 } from '../utils/severityThreshold';
 
 describe('severityThreshold', () => {
@@ -67,6 +69,26 @@ describe('severityThreshold', () => {
             expect(isVisibleForThreshold(undefined, 'Critical')).to.equal(true);
             expect(isVisibleForThreshold('', 'High')).to.equal(true);
             expect(isVisibleForThreshold('OK', 'High')).to.equal(true);
+        });
+    });
+
+    describe('getSeverityThreshold', () => {
+        const stubSetting = (value: unknown) =>
+            sinon.stub(mock.workspace, 'getConfiguration').callsFake(() => ({ get: () => value }) as any);
+
+        afterEach(() => sinon.restore());
+
+        it('returns the configured value', () => {
+            stubSetting('Critical');
+            expect(getSeverityThreshold()).to.equal('Critical');
+        });
+
+        it('falls back to High when the value is missing, unknown or not a string', () => {
+            for (const bad of [undefined, 'banana', true, 42]) {
+                sinon.restore();
+                stubSetting(bad);
+                expect(getSeverityThreshold()).to.equal('High');
+            }
         });
     });
 });

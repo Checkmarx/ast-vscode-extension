@@ -19,7 +19,7 @@ export function getSeverityThreshold(): string {
   const value = vscode.workspace
     .getConfiguration(SEVERITY_THRESHOLD_SECTION)
     .get<string>(SEVERITY_THRESHOLD_KEY);
-  return value && SEVERITY_ORDER.includes(value.toLowerCase()) ? value : DEFAULT_SEVERITY_THRESHOLD;
+  return typeof value === "string" && SEVERITY_ORDER.includes(value.toLowerCase()) ? value : DEFAULT_SEVERITY_THRESHOLD;
 }
 
 /** True when `severity` is at or above `threshold`. Unrecognized severities count as Informational. */
