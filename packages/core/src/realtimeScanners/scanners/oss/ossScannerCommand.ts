@@ -11,6 +11,7 @@ import { MediaPathResolver } from "../../../utils/mediaPathResolver";
 import { HoverData } from "../../common/types";
 import { ThemeUtils } from "../../../utils/themeUtils";
 import * as util from 'util';
+import { AuthService } from "../../../services/authService";
 
 export class OssScannerCommand extends BaseScannerCommand {
   constructor(
@@ -20,6 +21,16 @@ export class OssScannerCommand extends BaseScannerCommand {
   ) {
     const scannerService = new OssScannerService();
     super(context, logs, scannerService.config, scannerService, configManager);
+    context.subscriptions.push(
+      AuthService.getInstance(context, logs).onDidLogin(() => {
+        if (this.configManager.isScannerActive(this.config)) {
+          // Logout clears findings without closing manifests or removing file listeners.
+          void this.scanAllManifestFilesInWorkspace().catch((error) => {
+            this.logs.error(`${this.config.errorMessage}: ${error.message}`);
+          });
+        }
+      })
+    );
   }
 
   protected async initializeScanner(): Promise<void> {
