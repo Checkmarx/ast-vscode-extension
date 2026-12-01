@@ -67,3 +67,18 @@ export function filterPackageResultsBySeverity<T extends { status?: string; vuln
   }
   return filtered;
 }
+
+/**
+ * Visibility rule for already-stored entries (e.g. the Ignored Vulnerabilities view):
+ * Malicious is always shown, entries without a recognizable severity are kept, the rest follow the threshold.
+ */
+export function isVisibleForThreshold(severity: string | undefined, threshold: string | undefined): boolean {
+  const normalized = (severity ?? "").trim().toLowerCase();
+  if (normalized === "malicious") {
+    return true;
+  }
+  if (!SEVERITY_ORDER.includes(normalized === "info" ? "informational" : normalized)) {
+    return true;
+  }
+  return meetsSeverityThreshold(severity, threshold);
+}

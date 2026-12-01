@@ -4,6 +4,7 @@ import {
     meetsSeverityThreshold,
     filterBySeverity,
     filterPackageResultsBySeverity,
+    isVisibleForThreshold,
 } from '../utils/severityThreshold';
 
 describe('severityThreshold', () => {
@@ -40,6 +41,32 @@ describe('severityThreshold', () => {
             const out = filterPackageResultsBySeverity(results, 'High');
             expect(out.map(r => r.status)).to.deep.equal(['Critical', 'Malicious', 'OK']);
             expect(out[0].vulnerabilities).to.deep.equal([{ severity: 'Critical' }]);
+        });
+    });
+
+    describe('isVisibleForThreshold', () => {
+        it('shows only High and above for the High threshold', () => {
+            expect(isVisibleForThreshold('Critical', 'High')).to.equal(true);
+            expect(isVisibleForThreshold('high', 'High')).to.equal(true);
+            expect(isVisibleForThreshold('Medium', 'High')).to.equal(false);
+            expect(isVisibleForThreshold('Low', 'High')).to.equal(false);
+        });
+
+        it('shows Medium and above for Medium, and Low and above for Low', () => {
+            expect(isVisibleForThreshold('Medium', 'Medium')).to.equal(true);
+            expect(isVisibleForThreshold('Low', 'Medium')).to.equal(false);
+            expect(isVisibleForThreshold('Low', 'Low')).to.equal(true);
+        });
+
+        it('always shows Malicious, whatever the threshold', () => {
+            expect(isVisibleForThreshold('Malicious', 'Critical')).to.equal(true);
+            expect(isVisibleForThreshold('malicious', 'High')).to.equal(true);
+        });
+
+        it('keeps entries without a recognizable severity', () => {
+            expect(isVisibleForThreshold(undefined, 'Critical')).to.equal(true);
+            expect(isVisibleForThreshold('', 'High')).to.equal(true);
+            expect(isVisibleForThreshold('OK', 'High')).to.equal(true);
         });
     });
 });
