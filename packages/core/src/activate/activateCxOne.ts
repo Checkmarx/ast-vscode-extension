@@ -343,7 +343,9 @@ async function setupStatusBars(context: vscode.ExtensionContext, logs: Logs) {
 
     async function updateScaStatusBar() {
         const isStandalone = await cx.isStandaloneEnabled(logs);
-        if (!isStandalone) {
+        // Only visible while an SCA scan is running
+        const isRunning = runSCAScanStatusBar.text === constants.scaScanWaiting;
+        if (!isStandalone && isRunning) {
             runSCAScanStatusBar.show();
         } else {
             runSCAScanStatusBar.hide();
@@ -366,7 +368,9 @@ async function setupStatusBars(context: vscode.ExtensionContext, logs: Logs) {
     context.subscriptions.push(
         vscode.commands.registerCommand(commands.refreshKicsStatusBar, async () => {
             const standalone = await cx.isStandaloneEnabled(logs);
-            if (!standalone) {
+            // Only visible while a KICS scan or fix is running
+            const isRunning = [messages.kicsAutoScanRunning, messages.kicsFixRunning].includes(kicsStatusBarItem.text);
+            if (!standalone && isRunning) {
                 kicsStatusBarItem.show();
             } else {
                 kicsStatusBarItem.hide();

@@ -43,6 +43,12 @@ export class KicsProvider {
     this.fixableResultsByLine = [];
   }
 
+  /** KICS status bar is only visible while a scan/fix is running. */
+  private async hideKicsStatusBar() {
+    this.kicsStatusBarItem.text = messages.kicsStatusBarConnect;
+    await vscode.commands.executeCommand(commands.refreshKicsStatusBar);
+  }
+
   async runKicsIfEnabled() {
     try {
       const isKicksAutoscanEnabled = vscode.workspace
@@ -66,6 +72,7 @@ export class KicsProvider {
     // Get current file, either from global state or from the current open file
     const file = await this.getCurrentFile(this.context, this.logs);
     if (!file) {
+      await this.hideKicsStatusBar();
       return;
     }
 
@@ -167,7 +174,8 @@ export class KicsProvider {
             scanDatetime: undefined
           });
         }
-      });
+      })
+      .finally(() => this.hideKicsStatusBar());
   }
 
   async kicsRemediation(
@@ -182,6 +190,7 @@ export class KicsProvider {
     // Call KICS remediation
     this.kicsStatusBarItem.text =
       messages.kicsFixRunning;
+    await vscode.commands.executeCommand(commands.refreshKicsStatusBar);
     const kicsFile = path.dirname(file.file);
     const resultsFile = this.createKicsResultsFile(kicsResults);
     let similarityIdFilter = "";
@@ -229,7 +238,6 @@ export class KicsProvider {
           vscode.window.showInformationMessage("Fix applied to " + message);
           this.remediationSummaryLogs(cxOutput.payload, this.logs);
           logs.info("Fixes applied to " + message);
-          this.kicsStatusBarItem.text = messages.kicsStatusBarConnect;
           this.updateKicsFixableResults(diagnosticCollection);
           vscode.commands.executeCommand(commands.kicsRealtime);
         } else {
@@ -238,7 +246,8 @@ export class KicsProvider {
       })
       .catch((err) => {
         logs.error("Error applying fix: " + err);
-      });
+      })
+      .finally(() => this.hideKicsStatusBar());
   }
 
   createKicsResultsFile(kicsResults): string {
