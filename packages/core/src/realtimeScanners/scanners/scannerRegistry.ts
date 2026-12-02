@@ -51,7 +51,12 @@ export class ScannerRegistry {
         continue;
       }
       if (id === constants.ossRealtimeScannerEngineName) {
-        await (command as OssScannerCommand).scanAllManifestFilesInWorkspace();
+        try {
+          await (command as OssScannerCommand).scanAllManifestFilesInWorkspace();
+        } catch (error) {
+          this.logs.warn("Failed to rescan manifest files after the severity threshold changed.");
+          console.error(error);
+        }
         continue;
       }
       for (const document of vscode.workspace.textDocuments) {

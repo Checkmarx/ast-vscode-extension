@@ -3,10 +3,12 @@ import "../mocks/vscode-mock";
 import { expect } from "chai";
 import * as sinon from "sinon";
 import * as vscode from "vscode";
-import { mockDiagnosticCollection } from "../mocks/vscode-mock";
+import { mockDiagnosticCollection, mock } from "../mocks/vscode-mock";
 import { ContainersScannerService } from "../../realtimeScanners/scanners/containers/containersScannerService";
 import { constants } from "../../utils/common/constants";
 import { setExtensionConfig, resetExtensionConfig } from "../../config/extensionConfig";
+import { cx, initialize } from "../../cx";
+import { IgnoreFileManager } from "../../realtimeScanners/common/ignoreFileManager";
 
 describe("ContainersScannerService", () => {
   let service: ContainersScannerService;
@@ -202,6 +204,45 @@ describe("ContainersScannerService", () => {
   describe("dispose", () => {
     it("should not throw when disposing", () => {
       expect(() => service.dispose()).to.not.throw();
+    });
+  });
+
+  describe("scan with a severity threshold", () => {
+    it("passes the threshold to the CLI but keeps the ignore list based on an unfiltered scan", async () => {
+      initialize({ subscriptions: [] } as any);
+      const ignoreManager = {
+        setScannedFilePath: sandbox.stub(),
+        getIgnoredPackagesCount: sandbox.stub().returns(1),
+        getIgnoredPackagesTempFile: sandbox.stub().returns("/tmp/.checkmarxIgnoredTempList"),
+      };
+      sandbox.stub(IgnoreFileManager, "getInstance").returns(ignoreManager as any);
+      sandbox.stub(cx, "isValidConfiguration").resolves(true);
+      sandbox.stub(cx, "isCxOneAssistEnabled").resolves(true);
+      sandbox.stub(cx, "isStandaloneEnabled").resolves(true);
+
+      const allImages = [makeImage({ status: "Critical" }), makeImage({ status: "Low", imageName: "alpine" })];
+      const scanContainers = sandbox.stub(cx, "scanContainers");
+      // The unfiltered call (no threshold) always runs first for ignore bookkeeping; the threshold-filtered call runs second
+      scanContainers.callsFake((async (_p: string, _i: string, threshold?: string) =>
+        threshold ? allImages.filter(img => img.status === "Critical") : allImages) as any);
+      sandbox.stub(mock.workspace, "getConfiguration").callsFake(() => ({ get: () => "High" }) as any);
+
+      sandbox.stub(service as any, "getFullPathWithOriginalCasing").resolves("/test/Dockerfile");
+      sandbox.stub(service as any, "createTempFolder");
+      sandbox.stub(service as any, "createSubFolderAndSaveFile").returns({ tempFilePath: "/tmp/Dockerfile", tempSubFolder: "/tmp" });
+      sandbox.stub(service as any, "deleteTempFolder");
+      const updateProblems = sandbox.stub(service, "updateProblems");
+
+      const logs: any = { info: sandbox.stub(), warn: sandbox.stub(), error: sandbox.stub(), debug: sandbox.stub() };
+      const document: any = { uri: makeUri("/test/Dockerfile"), getText: () => "FROM nginx:1.19" };
+
+      await service.scan(document, logs);
+
+      expect(scanContainers.firstCall.args).to.deep.equal(["/tmp/Dockerfile", ""]);
+      expect(scanContainers.secondCall.args).to.deep.equal(["/tmp/Dockerfile", "/tmp/.checkmarxIgnoredTempList", "High"]);
+      const [displayedResults, , fullResults] = updateProblems.firstCall.args as [any[], unknown, any[]];
+      expect(displayedResults.map((img: any) => img.status)).to.deep.equal(["Critical"]);
+      expect(fullResults).to.have.length(2);
     });
   });
 });

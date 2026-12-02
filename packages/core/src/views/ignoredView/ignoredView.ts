@@ -20,16 +20,24 @@ export class IgnoredView {
 
 		// Listen for theme changes
 		this.themeChangeListener = vscode.window.onDidChangeActiveColorTheme(() => {
-			if (this.panel) {
-				// Refresh the webview content when theme changes
-				this.refresh();
+			try {
+				if (this.panel) {
+					// Refresh the webview content when theme changes
+					this.refresh();
+				}
+			} catch (error) {
+				console.error('Failed to refresh the Ignored Vulnerabilities view after a theme change:', error);
 			}
 		});
 
 		// Re-filter the list when the severity threshold changes
 		this.severityThresholdListener = vscode.workspace.onDidChangeConfiguration((event) => {
-			if (this.panel && event.affectsConfiguration(SEVERITY_THRESHOLD_SETTING)) {
-				this.refresh();
+			try {
+				if (this.panel && event.affectsConfiguration(SEVERITY_THRESHOLD_SETTING)) {
+					this.refresh();
+				}
+			} catch (error) {
+				console.error('Failed to refresh the Ignored Vulnerabilities view after the severity threshold changed:', error);
 			}
 		});
 	}
@@ -145,17 +153,21 @@ export class IgnoredView {
 			this.panel.webview.html = this.getWebviewContent();
 
 			setTimeout(() => {
-				const ignoreManager = IgnoreFileManager.getInstance();
-				const severityThreshold = getSeverityThreshold();
-				const hasPackages = Object.values(ignoreManager.getIgnoredPackagesData())
-					.some(entry => isVisibleForThreshold(entry.severity, severityThreshold));
+				try {
+					const ignoreManager = IgnoreFileManager.getInstance();
+					const severityThreshold = getSeverityThreshold();
+					const hasPackages = Object.values(ignoreManager.getIgnoredPackagesData())
+						.some(entry => isVisibleForThreshold(entry.severity, severityThreshold));
 
-				this.panel?.webview.postMessage({
-					command: 'updateButtonState',
-					hasPackages: hasPackages
-				});
+					this.panel?.webview.postMessage({
+						command: 'updateButtonState',
+						hasPackages: hasPackages
+					});
 
-				ignoreManager.updateStatusBar();
+					ignoreManager.updateStatusBar();
+				} catch (error) {
+					console.error('Failed to update the Ignored Vulnerabilities status bar:', error);
+				}
 			}, 100);
 		}
 	}
