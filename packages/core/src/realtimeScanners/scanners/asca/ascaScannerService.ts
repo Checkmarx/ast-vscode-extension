@@ -76,11 +76,15 @@ export class AscaScannerService extends BaseScannerService {
 		return constants.ascaSupportedExtensions.includes(fileExtension);
 	}
 
-	public async scan(document: vscode.TextDocument, logs: Logs): Promise<void> {
-		if (!(await cx.isValidConfiguration() && (await cx.isCxOneAssistEnabled(logs) || await cx.isStandaloneEnabled(logs)))) {
-			return;
+	protected getSkipReason(document: vscode.TextDocument): string | undefined {
+		if (this.shouldScanFile(document)) {
+			return undefined;
 		}
+		const ext = path.extname(document.uri.fsPath).toLowerCase();
+		return ext ? `${ext} files are not supported` : "files without an extension are not supported";
+	}
 
+	protected async doScan(document: vscode.TextDocument, logs: Logs): Promise<void> {
 		if (!this.shouldScanFile(document)) {
 			return;
 		}
@@ -133,6 +137,7 @@ export class AscaScannerService extends BaseScannerService {
 			logs.info(`${fullScanResults.scanDetails.length} security best practice violations were found in ${filePath} (${fullScanResults.scanDetails.filter(r => !this.isAscaResultIgnored(r, filePath)).length} active, ${fullScanResults.scanDetails.filter(r => this.isAscaResultIgnored(r, filePath)).length} ignored)`);
 		} catch (error) {
 			console.error(error);
+			this.markScanFailed(document.uri);
 			logs.error(this.config.errorMessage + `: ${error}`);
 			this.clearScanData(document.uri);
 			this.applyDecorations(document.uri);

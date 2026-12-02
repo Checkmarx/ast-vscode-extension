@@ -4,6 +4,7 @@
  */
 
 import { SEVERITY_THRESHOLD_SETTING } from "../utils/severityThreshold";
+import { registerScanStatusBar } from "../realtimeScanners/common/scanStatusBar";
 import * as vscode from 'vscode';
 import { AstResultsProvider } from '../views/resultsView/astResultsProvider';
 import { AstResultsPromoProvider } from '../views/resultsView/astResultsPromoProvider';
@@ -74,6 +75,9 @@ export async function activateCxOne(context: vscode.ExtensionContext, logs: Logs
 
     const { scannerRegistry, ignoreFileManager, ossScanner, secretScanner, iacScanner, ascaScanner, containersScanner } =
         await setupRealtimeScanners(context, logs);
+
+    // Realtime scan visibility (status bar: progress + per-file result)
+    registerScanStatusBar(context);
 
     await setScanButtonDefaultIfScanIsNotRunning(context);
 

@@ -146,12 +146,14 @@ export class OssScannerService extends BaseScannerService {
     return this.matchesManifestPattern(document.uri.fsPath);
   }
 
-  async scan(document: vscode.TextDocument, logs: Logs): Promise<void> {
-    if (!(await cx.isValidConfiguration() && (await cx.isCxOneAssistEnabled(logs) || await cx.isStandaloneEnabled(logs)))) {
-      return;
-    }
+  protected getSkipReason(document: vscode.TextDocument): string | undefined {
+    return this.shouldScanFile(document)
+      ? undefined
+      : "not a supported package manifest file";
+  }
 
-    if (!this.shouldScanFile(document)) {
+  protected async doScan(document: vscode.TextDocument, logs: Logs): Promise<void> {
+        if (!this.shouldScanFile(document)) {
       return;
     }
 
@@ -206,6 +208,7 @@ export class OssScannerService extends BaseScannerService {
         []
       );
       console.error(error);
+      this.markScanFailed(document.uri);
       logs.error(this.config.errorMessage + `: ${error.message}`);
     } finally {
       this.deleteTempFolder(tempSubFolder);
