@@ -13,6 +13,7 @@ import { minimatch } from "minimatch";
 import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/dist/main/containersRealtime/CxRealtimeEngineStatus";
 import { IgnoreFileManager } from "../../common/ignoreFileManager";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { getSeverityThreshold } from "../../../utils/severityThreshold";
 
 export class ContainersScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -173,15 +174,17 @@ export class ContainersScannerService extends BaseScannerService {
 			const ignoreManager = IgnoreFileManager.getInstance();
 			ignoreManager.setScannedFilePath(filePath, tempFilePath);
 
-			const unfiltered = await cx.scanContainers(tempFilePath, "");
-			this.lastFullScanResults = unfiltered as CxContainerRealtimeResult[];
+			// The CLI returns only the findings at or above the severity threshold; the ignore list is maintained
+			// against an unfiltered scan so entries below the threshold are never removed
+			const unfiltered = await cx.scanContainers(tempFilePath, "") as CxContainerRealtimeResult[];
+			this.lastFullScanResults = unfiltered;
 
 			const ignoredPackagesFile = ignoreManager.getIgnoredPackagesCount() > 0
 				? ignoreManager.getIgnoredPackagesTempFile()
 				: undefined;
-			const scanResults = await cx.scanContainers(tempFilePath, ignoredPackagesFile || "");
+			const scanResults = await cx.scanContainers(tempFilePath, ignoredPackagesFile || "", getSeverityThreshold());
 
-			this.updateProblems(scanResults, document.uri, this.lastFullScanResults);
+			this.updateProblems(scanResults, document.uri, unfiltered);
 		} catch (error) {
 			this.storeAndApplyResults(
 				filePath,

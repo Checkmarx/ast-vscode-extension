@@ -4,6 +4,7 @@ import * as path from "path";
 import * as os from "os";
 import { constants } from "../utils/common/constants";
 import { Logs } from "../models/logs";
+import { SEVERITY_THRESHOLD_SETTING, getSeverityThreshold } from "../utils/severityThreshold";
 
 /**
  * Writes ~/.checkmarx/cx-onboarding-ide.properties, the IDE state file read by ast-cli and
@@ -20,6 +21,15 @@ const UPDATED_AT_KEY = "cx_updated_at";
 export const BOM_PATTERN = new RegExp("^" + String.fromCharCode(0xfeff));
 /** cx_severity_threshold written to the file: minimum severity that blocks (low | medium | high | critical). */
 export const IDE_SEVERITY_THRESHOLD_DEFAULT = "low";
+
+/**
+ * Maps the "Severity Threshold" UI setting (Critical | High | Medium | Low | Informational) to the file value.
+ * The file has no "informational" level; it is the same as "low", the lowest level it supports.
+ */
+export function toIdeSeverityThreshold(uiValue: string | undefined): string {
+	const value = (uiValue ?? "").trim().toLowerCase();
+	return SEVERITY_THRESHOLDS.includes(value) ? value : IDE_SEVERITY_THRESHOLD_DEFAULT;
+}
 
 export interface IdeOnboardingValues {
 	selfHealingEnabled: boolean;
@@ -96,9 +106,8 @@ export function writeIdeOnboardingProperties(
 	} catch {
 		// Missing or unreadable file: write a fresh one
 	}
-	// A threshold the user set in the file (low | medium | high | critical) is kept on every sync.
-	const severityThreshold = (existing !== undefined ? readSeverityThresholdFromFile(existing) : undefined) ?? values.severityThreshold;
-	const content = buildIdeOnboardingProperties({ ...values, severityThreshold }, (options.now ?? new Date()).toISOString());
+	// cx_severity_threshold always mirrors the "Severity Threshold" UI setting, so a value edited in the file is overwritten.
+	const content = buildIdeOnboardingProperties(values, (options.now ?? new Date()).toISOString());
 	let tempPath: string | undefined;
 	try {
 		if (existing !== undefined && withoutTimestamp(existing) === withoutTimestamp(content)) {
@@ -156,7 +165,7 @@ export function getIdeOnboardingValues(): IdeOnboardingValues {
 			secretEnabled: false,
 			kicsEnabled: false,
 			containersEnabled: false,
-			severityThreshold: IDE_SEVERITY_THRESHOLD_DEFAULT,
+			severityThreshold: toIdeSeverityThreshold(getSeverityThreshold()),
 		};
 	}
 	return {
@@ -166,7 +175,7 @@ export function getIdeOnboardingValues(): IdeOnboardingValues {
 		secretEnabled: getBooleanSetting(constants.getSecretsScanner(), constants.activateSecretsScanner, false),
 		kicsEnabled: getBooleanSetting(constants.getIacRealtimeScanner(), constants.activateIacRealtimeScanner, false),
 		containersEnabled: getBooleanSetting(constants.getContainersRealtimeScanner(), constants.activateContainersRealtimeScanner, false),
-		severityThreshold: IDE_SEVERITY_THRESHOLD_DEFAULT,
+		severityThreshold: toIdeSeverityThreshold(getSeverityThreshold()),
 	};
 }
 
@@ -189,5 +198,6 @@ export function getIdeOnboardingConfigKeys(): string[] {
 		`${constants.getSecretsScanner()}.${constants.activateSecretsScanner}`,
 		`${constants.getIacRealtimeScanner()}.${constants.activateIacRealtimeScanner}`,
 		`${constants.getContainersRealtimeScanner()}.${constants.activateContainersRealtimeScanner}`,
+		SEVERITY_THRESHOLD_SETTING,
 	];
 }

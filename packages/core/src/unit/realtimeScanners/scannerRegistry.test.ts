@@ -106,4 +106,80 @@ describe("ScannerRegistry", () => {
     (registry as any).scanners = new Map();
     await registry.clearAllScanners();
   });
+
+  describe("rescanOpenDocuments", () => {
+    const vscodeMock = require("../mocks/vscode-mock");
+    let originalTextDocuments: any;
+    const doc: any = { uri: { fsPath: "/ws/a.ts", scheme: "file" } };
+
+    beforeEach(() => {
+      originalTextDocuments = (require("vscode") as any).workspace.textDocuments;
+      (require("vscode") as any).workspace.textDocuments = [doc];
+      void vscodeMock;
+    });
+
+    afterEach(() => {
+      (require("vscode") as any).workspace.textDocuments = originalTextDocuments;
+    });
+
+    const serviceOf = (id: string) =>
+      (registry.getScanner(id) as any).getScannerService();
+
+    it("scans all workspace manifests for OSS and open documents for the other enabled scanners", async () => {
+      sandbox.stub(configManager, "isScannerActive").returns(true);
+      const ossCommand = registry.getScanner(constants.ossRealtimeScannerEngineName) as any;
+      const manifestStub = sandbox.stub(ossCommand, "scanAllManifestFilesInWorkspace").resolves();
+      const ossScan = sandbox.stub(serviceOf(constants.ossRealtimeScannerEngineName), "scan").resolves();
+      const scanStubs = [
+        constants.secretsScannerEngineName,
+        constants.ascaRealtimeScannerEngineName,
+        constants.containersRealtimeScannerEngineName,
+        constants.iacRealtimeScannerEngineName,
+      ].map((id) => {
+        const svc = serviceOf(id);
+        sandbox.stub(svc, "shouldScanFile").returns(true);
+        return sandbox.stub(svc, "scan").resolves();
+      });
+
+      await registry.rescanOpenDocuments();
+
+      expect(manifestStub.calledOnce).to.be.true;
+      expect(ossScan.called).to.be.false;
+      scanStubs.forEach((s) => expect(s.calledOnceWith(doc, logs)).to.be.true);
+    });
+
+    it("skips scanners that are not enabled", async () => {
+      sandbox.stub(configManager, "isScannerActive").returns(false);
+      const ossCommand = registry.getScanner(constants.ossRealtimeScannerEngineName) as any;
+      const manifestStub = sandbox.stub(ossCommand, "scanAllManifestFilesInWorkspace").resolves();
+      const scanStub = sandbox.stub(serviceOf(constants.secretsScannerEngineName), "scan").resolves();
+
+      await registry.rescanOpenDocuments();
+
+      expect(manifestStub.called).to.be.false;
+      expect(scanStub.called).to.be.false;
+    });
+
+    it("skips files a scanner does not want and keeps going when a scan fails", async () => {
+      sandbox.stub(configManager, "isScannerActive").returns(true);
+      const ossCommand = registry.getScanner(constants.ossRealtimeScannerEngineName) as any;
+      sandbox.stub(ossCommand, "scanAllManifestFilesInWorkspace").resolves();
+      const secrets = serviceOf(constants.secretsScannerEngineName);
+      sandbox.stub(secrets, "shouldScanFile").returns(false);
+      const secretsScan = sandbox.stub(secrets, "scan").resolves();
+      const asca = serviceOf(constants.ascaRealtimeScannerEngineName);
+      sandbox.stub(asca, "shouldScanFile").returns(true);
+      sandbox.stub(asca, "scan").rejects(new Error("boom"));
+      const iac = serviceOf(constants.iacRealtimeScannerEngineName);
+      sandbox.stub(iac, "shouldScanFile").returns(true);
+      const iacScan = sandbox.stub(iac, "scan").resolves();
+      sandbox.stub(console, "error");
+
+      await registry.rescanOpenDocuments();
+
+      expect(secretsScan.called).to.be.false;
+      expect(logs.warn.called).to.be.true;
+      expect(iacScan.calledOnce).to.be.true;
+    });
+  });
 });

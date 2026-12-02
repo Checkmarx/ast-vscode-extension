@@ -11,6 +11,7 @@ import fs from "fs";
 import { IgnoreFileManager } from "../../common/ignoreFileManager";
 import { logScanResults } from "../common";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { getSeverityThreshold } from "../../../utils/severityThreshold";
 
 export class AscaScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -102,21 +103,29 @@ export class AscaScannerService extends BaseScannerService {
 			const ignoreManager = IgnoreFileManager.getInstance();
 			ignoreManager.setScannedFilePath(filePath, tempFilePath);
 
-			const fullScanResults = await cx.scanAsca(tempFilePath, "");
+			// The CLI returns only the findings at or above the severity threshold
+			const fullScanResults = await cx.scanAsca(tempFilePath, "", getSeverityThreshold());
 
 			if (fullScanResults.error) {
 				logs.warn("ASCA Warning: " + (fullScanResults.error.description ?? fullScanResults.error));
 				return;
 			}
 
+			// The ignore list is maintained against an unfiltered scan so entries below the threshold are never removed
+			let ignoreCheckDetails = fullScanResults.scanDetails;
 			if (ignoreManager.getIgnoredPackagesCount() > 0) {
-				ignoreManager.removeMissingAsca(fullScanResults.scanDetails, filePath);
+				const unfilteredScanResults = await cx.scanAsca(tempFilePath, "");
+				ignoreCheckDetails = unfilteredScanResults.error ? undefined : unfilteredScanResults.scanDetails;
+			}
+
+			if (ignoreCheckDetails && ignoreManager.getIgnoredPackagesCount() > 0) {
+				ignoreManager.removeMissingAsca(ignoreCheckDetails, filePath);
 			}
 			// Pass full results to updateProblems for proper ignored handling
 			this.updateProblems<CxAsca>(fullScanResults, document.uri);
 
-			if (ignoreManager.getIgnoredPackagesCount() > 0) {
-				this.cleanupIgnoredEntries(fullScanResults.scanDetails, filePath);
+			if (ignoreCheckDetails && ignoreManager.getIgnoredPackagesCount() > 0) {
+				this.cleanupIgnoredEntries(ignoreCheckDetails, filePath);
 			}
 
 			logScanResults("asca", fullScanResults.scanDetails);

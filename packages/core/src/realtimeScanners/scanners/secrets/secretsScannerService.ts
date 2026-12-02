@@ -12,6 +12,7 @@ import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/di
 import { cx } from "../../../cx";
 import { logScanResults } from "../common";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { getSeverityThreshold } from "../../../utils/severityThreshold";
 
 export class SecretsScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -105,14 +106,17 @@ export class SecretsScannerService extends BaseScannerService {
 			}
 			const ignoredPackagesFile = ignoreManager.getIgnoredPackagesTempFile();
 
-			const scanResults = await cx.secretsScanResults(tempFilePath, ignoredPackagesFile || "");
+			const scanResults = await cx.secretsScanResults(tempFilePath, ignoredPackagesFile || "", getSeverityThreshold());
 
-			let fullScanResults: CxSecretsResult[] = scanResults;
+			// The CLI returns only the findings at or above the severity threshold; the ignore list is maintained
+			// against an unfiltered scan so entries below the threshold are never removed
+			let unfilteredScanResults: CxSecretsResult[] = scanResults;
 			if (ignoreManager.getIgnoredPackagesCount() > 0) {
-				fullScanResults = await cx.secretsScanResults(tempFilePath, "");
+				unfilteredScanResults = await cx.secretsScanResults(tempFilePath, "");
 			}
+			const fullScanResults = unfilteredScanResults;
 
-			ignoreManager.removeMissingSecrets(fullScanResults, filePath);
+			ignoreManager.removeMissingSecrets(unfilteredScanResults, filePath);
 
 			this.updateProblems<CxSecretsResult[]>(scanResults, document.uri);
 

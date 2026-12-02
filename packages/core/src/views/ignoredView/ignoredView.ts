@@ -4,6 +4,7 @@ import { IgnoreFileManager, IgnoreEntry } from '../../realtimeScanners/common/ig
 import * as ignoredViewUtils from './ignoredViewUtils';
 import { constants } from '../../utils/common/constants';
 import { MediaPathResolver } from '../../utils/mediaPathResolver';
+import { SEVERITY_THRESHOLD_SETTING, getSeverityThreshold, isVisibleForThreshold } from '../../utils/severityThreshold';
 
 export class IgnoredView {
 	private panel: vscode.WebviewPanel | undefined;
@@ -11,6 +12,7 @@ export class IgnoredView {
 	private autoRefreshTimer: NodeJS.Timeout | undefined;
 	private lastRefreshDate: string;
 	private themeChangeListener: vscode.Disposable | undefined;
+	private severityThresholdListener: vscode.Disposable | undefined;
 
 	constructor(context: vscode.ExtensionContext) {
 		this.context = context;
@@ -18,9 +20,24 @@ export class IgnoredView {
 
 		// Listen for theme changes
 		this.themeChangeListener = vscode.window.onDidChangeActiveColorTheme(() => {
-			if (this.panel) {
-				// Refresh the webview content when theme changes
-				this.refresh();
+			try {
+				if (this.panel) {
+					// Refresh the webview content when theme changes
+					this.refresh();
+				}
+			} catch (error) {
+				console.error('Failed to refresh the Ignored Vulnerabilities view after a theme change:', error);
+			}
+		});
+
+		// Re-filter the list when the severity threshold changes
+		this.severityThresholdListener = vscode.workspace.onDidChangeConfiguration((event) => {
+			try {
+				if (this.panel && event.affectsConfiguration(SEVERITY_THRESHOLD_SETTING)) {
+					this.refresh();
+				}
+			} catch (error) {
+				console.error('Failed to refresh the Ignored Vulnerabilities view after the severity threshold changed:', error);
 			}
 		});
 	}
@@ -62,6 +79,7 @@ export class IgnoredView {
 			ignoreManager.setUiRefreshCallback(undefined);
 			// Dispose theme change listener
 			this.themeChangeListener?.dispose();
+			this.severityThresholdListener?.dispose();
 		});
 
 		this.panel.webview.onDidReceiveMessage(
@@ -135,16 +153,21 @@ export class IgnoredView {
 			this.panel.webview.html = this.getWebviewContent();
 
 			setTimeout(() => {
-				const ignoreManager = IgnoreFileManager.getInstance();
-				const packageCount = ignoreManager.getIgnoredPackagesCount();
-				const hasPackages = packageCount > 0;
+				try {
+					const ignoreManager = IgnoreFileManager.getInstance();
+					const severityThreshold = getSeverityThreshold();
+					const hasPackages = Object.values(ignoreManager.getIgnoredPackagesData())
+						.some(entry => isVisibleForThreshold(entry.severity, severityThreshold));
 
-				this.panel?.webview.postMessage({
-					command: 'updateButtonState',
-					hasPackages: hasPackages
-				});
+					this.panel?.webview.postMessage({
+						command: 'updateButtonState',
+						hasPackages: hasPackages
+					});
 
-				ignoreManager.updateStatusBar();
+					ignoreManager.updateStatusBar();
+				} catch (error) {
+					console.error('Failed to update the Ignored Vulnerabilities status bar:', error);
+				}
 			}, 100);
 		}
 	}
@@ -275,11 +298,16 @@ export class IgnoredView {
 			ignoreManager.initialize(vscode.workspace.workspaceFolders[0]);
 		}
 
-		const ignoredPackages = ignoreManager.getIgnoredPackagesData();
+		const severityThreshold = getSeverityThreshold();
+		const allIgnoredPackages = ignoreManager.getIgnoredPackagesData();
+		const ignoredPackages: Record<string, IgnoreEntry> = {};
+		for (const [packageKey, entry] of Object.entries(allIgnoredPackages)) {
+			if (isVisibleForThreshold(entry.severity, severityThreshold)) {
+				ignoredPackages[packageKey] = entry;
+			}
+		}
 
-
-		const ignoreManagerInstance = IgnoreFileManager.getInstance();
-		const packageCount = ignoreManagerInstance.getIgnoredPackagesCount();
+		const packageCount = Object.keys(ignoredPackages).length;
 		const hasPackages = packageCount > 0;
 
 		const cssUri = this.panel?.webview.asWebviewUri(
@@ -458,6 +486,7 @@ export class IgnoredView {
 	public dispose(): void {
 		this.panel?.dispose();
 		this.themeChangeListener?.dispose();
+		this.severityThresholdListener?.dispose();
 		this.stopAutoRefresh();
 	}
 }
