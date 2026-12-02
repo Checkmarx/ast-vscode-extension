@@ -81,11 +81,13 @@ export class SecretsScannerService extends BaseScannerService {
 			filePath.includes("/.vscode/.checkmarxDevAssistIgnoredTempList");
 	}
 
-	public async scan(document: vscode.TextDocument, logs: Logs): Promise<void> {
-		if (!(await cx.isValidConfiguration() && (await cx.isCxOneAssistEnabled(logs) || await cx.isStandaloneEnabled(logs)))) {
-			return;
-		}
+	protected getSkipReason(document: vscode.TextDocument): string | undefined {
+		return this.shouldScanFile(document)
+			? undefined
+			: "manifest and Checkmarx ignore files are not scanned for secrets";
+	}
 
+	protected async doScan(document: vscode.TextDocument, logs: Logs): Promise<void> {
 		if (!this.shouldScanFile(document)) {
 			return;
 		}
@@ -170,6 +172,7 @@ export class SecretsScannerService extends BaseScannerService {
 			this.applyDecorations(document.uri);
 		} catch (error) {
 			console.error(error);
+			this.markScanFailed(document.uri);
 			logs.error(this.config.errorMessage + `: ${error}`);
 			this.storeAndApplyResults(
 				filePath,
