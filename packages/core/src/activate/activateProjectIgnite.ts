@@ -246,12 +246,21 @@ function setupIgnoredStatusBar(
     ignoredStatusBarItem: vscode.StatusBarItem,
     cxOneAssistProvider: CxOneAssistProvider,
 ) {
+    // Keep the footer count in step with the severity threshold (the Ignored view filters by it too)
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeConfiguration((event) => {
+            if (event.affectsConfiguration(SEVERITY_THRESHOLD_SETTING)) {
+                void updateIgnoredStatusBar();
+            }
+        })
+    );
+
     async function updateIgnoredStatusBar() {
         if (
             (await cx.isValidConfiguration()) &&
             ((await cx.isCxOneAssistEnabled(logs)) || (await cx.isStandaloneEnabled(logs)))
         ) {
-            const count = ignoreFileManager.getIgnoredPackagesCount();
+            const count = ignoreFileManager.getVisibleIgnoredPackagesCount();
             const hasIgnoreFile = ignoreFileManager.hasIgnoreFile();
             if (hasIgnoreFile) {
                 ignoredStatusBarItem.text = `$(circle-slash) ${count}`;

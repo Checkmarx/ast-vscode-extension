@@ -192,8 +192,13 @@
               "Critical",
               "High",
               "Medium",
-              "Low",
-              "Informational"
+              "Low"
+            ],
+            "enumDescriptions": [
+              "Critical: Realtime scanners will report Critical vulnerabilities. Malicious findings are always reported.",
+              "High: Realtime scanners will report Critical & High vulnerabilities. Malicious findings are always reported.",
+              "Medium: Realtime scanners will report Critical, High & Medium vulnerabilities. Malicious findings are always reported.",
+              "Low: Realtime scanners will report Critical, High, Medium & Low vulnerabilities. Malicious findings are always reported."
             ],
             "default": "High"
           },
