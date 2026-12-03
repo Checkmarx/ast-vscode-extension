@@ -22,6 +22,7 @@ export function shortFileName(name: string, max: number = MAX_FILE_NAME_LENGTH):
  * Non-intrusive by design: no pop-ups.
  */
 export class ScanStatusBar implements vscode.Disposable {
+  // Progress sits just left of the result, both on the right.
   private readonly progressItem: vscode.StatusBarItem;
   private readonly resultItem: vscode.StatusBarItem;
   private readonly disposables: vscode.Disposable[] = [];
@@ -30,8 +31,10 @@ export class ScanStatusBar implements vscode.Disposable {
     private readonly status: ScanStatusService = ScanStatusService.getInstance(),
     private readonly resultClickCommand: string = "workbench.actions.view.problems"
   ) {
-    this.progressItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 98);
-    this.resultItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+    // Priorities sit above VS Code's built-in right-side items (Ln/Col, Spaces,
+    // UTF-8, ...) so nothing is placed between the two Checkmarx items.
+    this.progressItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 1001);
+    this.resultItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 1000);
     this.progressItem.name = "Checkmarx Scan Progress";
     this.resultItem.name = "Checkmarx Scan Result";
     this.disposables.push(
@@ -44,54 +47,59 @@ export class ScanStatusBar implements vscode.Disposable {
   }
 
   refresh(): void {
-    this.updateProgress();
-
+    const progress = this.buildProgress();
     const doc = vscode.window.activeTextEditor?.document;
-    if (!doc || doc.uri.scheme !== "file") {
-      this.resultItem.hide();
-      return;
+    const summary = doc && doc.uri.scheme === "file" ? this.status.getFileSummary(doc.uri) : undefined;
+    // Never show a partial count while the active file is still being scanned.
+    const result = summary && !summary.scanning ? this.buildResult(summary) : undefined;
+
+    // Two separate items, both on the right and visible at the same time.
+    // Default status bar colours only: no custom background.
+    if (progress) {
+      this.progressItem.text = progress.text;
+      this.progressItem.tooltip = progress.tooltip;
+      this.progressItem.show();
+    } else {
+      this.progressItem.hide();
     }
-    this.updateResult(this.status.getFileSummary(doc.uri), path.basename(doc.uri.fsPath));
+
+    if (result && summary && doc) {
+      this.resultItem.text = result.text;
+      this.resultItem.tooltip = ScanStatusBar.buildTooltip(summary, path.basename(doc.uri.fsPath));
+      this.resultItem.command = this.resultClickCommand;
+      this.resultItem.show();
+    } else {
+      this.resultItem.hide();
+    }
   }
 
   /** Progress covers every file and scanner currently running, not just the active tab. */
-  private updateProgress(): void {
+  private buildProgress(): { text: string; tooltip: vscode.MarkdownString } | undefined {
     const files = this.status.getScanningFiles();
     if (files.length === 0) {
-      this.progressItem.hide();
-      return;
+      return undefined;
     }
-    // Keep the status bar text short and constant-width; details are in the tooltip.
-    this.progressItem.text = `$(sync~spin) Checkmarx: Scanning ${files.length} file${files.length === 1 ? "" : "s"}`;
-    const md = new vscode.MarkdownString(undefined, true);
-    md.appendMarkdown("**Checkmarx scans in progress**\n\n");
+    const tooltip = new vscode.MarkdownString(undefined, true);
+    tooltip.appendMarkdown("**Checkmarx scans in progress**\n\n");
     for (const f of files) {
-      md.appendMarkdown(`- ${shortFileName(path.basename(f.uri.fsPath))}: ${f.scanners.join(", ")}\n`);
+      tooltip.appendMarkdown(`- ${shortFileName(path.basename(f.uri.fsPath))}: ${f.scanners.join(", ")}\n`);
     }
-    this.progressItem.tooltip = md;
-    this.progressItem.show();
+    // Keep the text short; details are in the tooltip.
+    return {
+      text: `$(sync~spin) Checkmarx: Scanning ${files.length} file${files.length === 1 ? "" : "s"}`,
+      tooltip,
+    };
   }
 
-  private updateResult(summary: FileScanSummary, fileName?: string): void {
-    // Hide while the active file is scanning so a partial count is never shown.
-    if (summary.scanning) {
-      this.resultItem.hide();
-      return;
-    }
+  private buildResult(summary: FileScanSummary): { text: string } {
     if (!summary.scanned) {
-      this.resultItem.text = "$(circle-slash) Checkmarx: Not scanned";
-      this.resultItem.backgroundColor = undefined;
-    } else if (summary.issueCount > 0) {
-      const n = summary.issueCount;
-      this.resultItem.text = `$(shield) Checkmarx: ${n} issue${n === 1 ? "" : "s"} (Current file)`;
-      this.resultItem.backgroundColor = new vscode.ThemeColor("statusBarItem.warningBackground");
-    } else {
-      this.resultItem.text = "$(check) Checkmarx: No issues (Current file)";
-      this.resultItem.backgroundColor = undefined;
+      return { text: "$(circle-slash) Checkmarx: Not scanned" };
     }
-    this.resultItem.tooltip = ScanStatusBar.buildTooltip(summary, fileName);
-    this.resultItem.command = this.resultClickCommand;
-    this.resultItem.show();
+    if (summary.issueCount > 0) {
+      const n = summary.issueCount;
+      return { text: `$(shield) Checkmarx: ${n} issue${n === 1 ? "" : "s"} (Current file)` };
+    }
+    return { text: "$(check) Checkmarx: No issues (Current file)" };
   }
 
   static buildTooltip(summary: FileScanSummary, fileName?: string): vscode.MarkdownString {
