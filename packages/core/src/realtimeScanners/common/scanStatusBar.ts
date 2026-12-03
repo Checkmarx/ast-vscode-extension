@@ -51,7 +51,9 @@ export class ScanStatusBar implements vscode.Disposable {
     const doc = vscode.window.activeTextEditor?.document;
     const summary = doc && doc.uri.scheme === "file" ? this.status.getFileSummary(doc.uri) : undefined;
     // Never show a partial count while the active file is still being scanned.
-    const result = summary && !summary.scanning ? this.buildResult(summary) : undefined;
+    // No scanner status at all means every scanner is disabled: show nothing.
+    const result =
+      summary && summary.scanners.length > 0 && !summary.scanning ? this.buildResult(summary) : undefined;
 
     // Two separate items, both on the right and visible at the same time.
     // Default status bar colours only: no custom background.
