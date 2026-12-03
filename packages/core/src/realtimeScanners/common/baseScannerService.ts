@@ -137,16 +137,7 @@ export abstract class BaseScannerService implements IScannerService {
       }
     };
 
-    if (
-      !(
-        (await cx.isValidConfiguration()) &&
-        ((await cx.isCxOneAssistEnabled(logs)) || (await cx.isStandaloneEnabled(logs)))
-      )
-    ) {
-      skip("not signed in or Assist is not enabled");
-      return;
-    }
-
+    // Unsupported file types are known synchronously: report the skip right away.
     const reason = this.getSkipReason(document);
     if (reason) {
       skip(reason);
@@ -155,14 +146,33 @@ export abstract class BaseScannerService implements IScannerService {
 
     const key = uri.toString();
     this.scanFailures.delete(key);
+    // Mark as scanning before the async auth check so the UI never shows a
+    // transient "skipped / not scanned" state while the scan is being prepared.
     status.onScanStarted(uri, this.engineLabel);
+    let aborted = false;
     try {
+      if (
+        !(
+          (await cx.isValidConfiguration()) &&
+          ((await cx.isCxOneAssistEnabled(logs)) || (await cx.isStandaloneEnabled(logs)))
+        )
+      ) {
+        const notSignedIn = "not signed in or Assist is not enabled";
+        if (status.onScanAborted(uri, this.engineLabel, notSignedIn)) {
+          logs.info(`${this.engineDisplayName}: skipped ${path.basename(document.uri.fsPath)} - ${notSignedIn}`);
+        }
+        aborted = true;
+        return;
+      }
+      status.clearSkipReason(uri, this.engineLabel);
       await this.doScan(document, logs);
     } catch (error) {
       this.scanFailures.add(key);
       throw error;
     } finally {
-      if (this.scanFailures.delete(key)) {
+      if (aborted) {
+        this.scanFailures.delete(key);
+      } else if (this.scanFailures.delete(key)) {
         status.onScanFailed(uri, this.engineLabel, "scan error, see Output");
       } else {
         status.onScanFinished(uri, this.engineLabel, this.diagnosticCollection.get(uri)?.length ?? 0);
@@ -181,6 +191,8 @@ export abstract class BaseScannerService implements IScannerService {
 
   async clearProblems(): Promise<void> {
     this.diagnosticCollection.clear();
+    // Scanner disabled/cleared: drop its results from the status bar too.
+    ScanStatusService.getInstance().clearEngine(this.engineLabel);
   }
 
   shouldScanFile(document: vscode.TextDocument): boolean {

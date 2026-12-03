@@ -8,6 +8,8 @@ export interface ScannerStatus {
   reason?: string;
   /** Number of scans currently in flight for this file/engine. */
   inFlight: number;
+  /** Last skip reason logged, used to avoid repeating log lines. */
+  lastSkipReason?: string;
 }
 
 export interface FileScanSummary {
@@ -120,6 +122,42 @@ export class ScanStatusService {
       this.emitter.fire(uri);
     }
     return changed;
+  }
+
+  /**
+   * Ends a pending scan that turned out not to run (e.g. not signed in).
+   * Returns true when the skip reason is new, so the caller logs it once.
+   */
+  onScanAborted(uri: vscode.Uri, engine: string, reason: string): boolean {
+    const s = this.entry(uri, engine);
+    s.inFlight = Math.max(0, s.inFlight - 1);
+    const changed = s.lastSkipReason !== reason;
+    s.lastSkipReason = reason;
+    if (s.inFlight === 0) {
+      s.state = "skipped";
+      s.reason = reason;
+      s.issueCount = undefined;
+    }
+    this.emitter.fire(uri);
+    return changed;
+  }
+
+  /** Removes one scanner's status from every file (used when a scanner is disabled). */
+  clearEngine(engine: string): void {
+    let changed: vscode.Uri | undefined;
+    for (const [key, perFile] of this.statuses) {
+      if (perFile.delete(engine)) {
+        changed = this.uris.get(key) ?? changed;
+      }
+    }
+    if (changed) {
+      this.emitter.fire(changed);
+    }
+  }
+
+  /** Forget the last skip reason so a later skip is logged again. */
+  clearSkipReason(uri: vscode.Uri, engine: string): void {
+    this.entry(uri, engine).lastSkipReason = undefined;
   }
 
   clear(uri: vscode.Uri): void {
