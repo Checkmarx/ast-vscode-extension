@@ -1,3 +1,4 @@
+import { registerScanStatusBar } from "../realtimeScanners/common/scanStatusBar";
 import * as vscode from 'vscode';
 import { Logs } from '../models/logs';
 import { constants } from '../utils/common/constants';
@@ -36,6 +37,8 @@ export async function activateProjectIgnite(context: vscode.ExtensionContext, lo
 
     const ignoredStatusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
     context.subscriptions.push(ignoredStatusBarItem);
+
+    registerScanStatusBar(context);
 
     const { ignoreFileManager, ossScanner, secretScanner, iacScanner, ascaScanner, containersScanner } =
         await setupRealtimeScanners(context, logs);

@@ -3,6 +3,7 @@
  * [CHECKMARX-ONE] Cloud-based scanning features
  */
 
+import { registerScanStatusBar } from "../realtimeScanners/common/scanStatusBar";
 import * as vscode from 'vscode';
 import { AstResultsProvider } from '../views/resultsView/astResultsProvider';
 import { AstResultsPromoProvider } from '../views/resultsView/astResultsPromoProvider';
@@ -73,6 +74,9 @@ export async function activateCxOne(context: vscode.ExtensionContext, logs: Logs
 
     const { scannerRegistry, ignoreFileManager, ossScanner, secretScanner, iacScanner, ascaScanner, containersScanner } =
         await setupRealtimeScanners(context, logs);
+
+    // Realtime scan visibility (status bar: progress + per-file result)
+    registerScanStatusBar(context);
 
     await setScanButtonDefaultIfScanIsNotRunning(context);
 
@@ -343,7 +347,9 @@ async function setupStatusBars(context: vscode.ExtensionContext, logs: Logs) {
 
     async function updateScaStatusBar() {
         const isStandalone = await cx.isStandaloneEnabled(logs);
-        if (!isStandalone) {
+        // Only visible while an SCA scan is running
+        const isRunning = runSCAScanStatusBar.text === constants.scaScanWaiting;
+        if (!isStandalone && isRunning) {
             runSCAScanStatusBar.show();
         } else {
             runSCAScanStatusBar.hide();
@@ -366,7 +372,9 @@ async function setupStatusBars(context: vscode.ExtensionContext, logs: Logs) {
     context.subscriptions.push(
         vscode.commands.registerCommand(commands.refreshKicsStatusBar, async () => {
             const standalone = await cx.isStandaloneEnabled(logs);
-            if (!standalone) {
+            // Only visible while a KICS scan or fix is running
+            const isRunning = [messages.kicsAutoScanRunning, messages.kicsFixRunning].includes(kicsStatusBarItem.text);
+            if (!standalone && isRunning) {
                 kicsStatusBarItem.show();
             } else {
                 kicsStatusBarItem.hide();

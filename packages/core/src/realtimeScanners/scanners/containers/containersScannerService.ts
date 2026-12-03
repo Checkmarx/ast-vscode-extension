@@ -135,11 +135,13 @@ export class ContainersScannerService extends BaseScannerService {
 		return { tempFilePath: fullTargetPath, tempSubFolder: helmFolder };
 	}
 
-	public async scan(document: vscode.TextDocument, logs: Logs): Promise<void> {
-		if (!(await cx.isValidConfiguration() && (await cx.isCxOneAssistEnabled(logs) || await cx.isStandaloneEnabled(logs)))) {
-			return;
-		}
+	protected getSkipReason(document: vscode.TextDocument): string | undefined {
+		return this.shouldScanFile(document)
+			? undefined
+			: "not a Dockerfile, docker-compose or Helm file";
+	}
 
+	protected async doScan(document: vscode.TextDocument, logs: Logs): Promise<void> {
 		if (!this.shouldScanFile(document)) {
 			return;
 		}
@@ -202,6 +204,7 @@ export class ContainersScannerService extends BaseScannerService {
 				[]
 			);
 			console.error(error);
+			this.markScanFailed(document.uri);
 			logs.error(this.config.errorMessage + `: ${error.message}`);
 		} finally {
 			if (tempSubFolder) {

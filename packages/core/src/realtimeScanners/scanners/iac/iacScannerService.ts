@@ -105,11 +105,15 @@ export class IacScannerService extends BaseScannerService {
 		return containersManagementTool;
 	}
 
-	public async scan(document: vscode.TextDocument, logs: Logs): Promise<void> {
-		if (!(await cx.isValidConfiguration() && (await cx.isCxOneAssistEnabled(logs) || await cx.isStandaloneEnabled(logs)))) {
-			return;
+	protected getSkipReason(document: vscode.TextDocument): string | undefined {
+		if (this.shouldScanFile(document)) {
+			return undefined;
 		}
+		const ext = path.extname(document.uri.fsPath).toLowerCase();
+		return `not a supported IaC file${ext ? ` (${ext})` : ""}`;
+	}
 
+	protected async doScan(document: vscode.TextDocument, logs: Logs): Promise<void> {
 		if (!this.shouldScanFile(document)) {
 			return;
 		}
@@ -234,6 +238,7 @@ export class IacScannerService extends BaseScannerService {
 				[]
 			);
 			console.error(error);
+			this.markScanFailed(document.uri);
 			logs.error(this.config.errorMessage + `: ${error.message}`);
 		} finally {
 			if (tempSubFolder) {
