@@ -161,4 +161,175 @@ describe("OssScannerCommand", () => {
   it("dispose should not throw when never registered", async () => {
     await cmd.dispose();
   });
+
+  describe("workspace scan coalescing", () => {
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    let isActive: sinon.SinonStub;
+
+    beforeEach(() => {
+      isActive = sandbox.stub(configManager, "isScannerActive").returns(true);
+    });
+
+    /** Stubs the workspace scan with passes that stay running until released (or rejected). */
+    const controllableScan = () => {
+      const passes: Array<{ resolve: () => void; reject: (e: unknown) => void }> = [];
+      const stub = sandbox
+        .stub(cmd as any, "scanAllManifestFilesInWorkspace")
+        .callsFake(
+          () => new Promise<void>((resolve, reject) => passes.push({ resolve, reject }))
+        );
+      return { stub, passes };
+    };
+
+    it("runs a single follow-up pass for triggers that overlap a running scan", async () => {
+      let active = 0;
+      let maxActive = 0;
+      const releases: Array<() => void> = [];
+      const scanAll = sandbox
+        .stub(cmd as any, "scanAllManifestFilesInWorkspace")
+        .callsFake(async () => {
+          active++;
+          maxActive = Math.max(maxActive, active);
+          await new Promise<void>((resolve) => releases.push(resolve));
+          active--;
+        });
+
+      (cmd as any).startWorkspaceScan(); // startup scan
+      (cmd as any).startWorkspaceScan(); // login during startup scan
+      (cmd as any).startWorkspaceScan(); // second login, coalesced with the first
+      expect(scanAll.callCount).to.equal(1);
+
+      releases.shift()!();
+      await settle();
+      expect(scanAll.callCount).to.equal(2);
+
+      releases.shift()!();
+      await settle();
+      expect(scanAll.callCount).to.equal(2);
+      expect(maxActive).to.equal(1);
+      expect((cmd as any).workspaceScan).to.be.undefined;
+    });
+
+    it("starts a fresh scan once the previous one has finished", async () => {
+      const scanAll = sandbox
+        .stub(cmd as any, "scanAllManifestFilesInWorkspace")
+        .resolves();
+      (cmd as any).startWorkspaceScan();
+      await settle();
+      (cmd as any).startWorkspaceScan();
+      await settle();
+      expect(scanAll.callCount).to.equal(2);
+    });
+
+    it("logs a readable message when a non-Error value is thrown", async () => {
+      sandbox
+        .stub(cmd as any, "scanAllManifestFilesInWorkspace")
+        .callsFake(() => Promise.reject("findFiles failed"));
+      (cmd as any).startWorkspaceScan();
+      await settle();
+      expect(logs.error.calledOnce).to.be.true;
+      expect(logs.error.firstCall.args[0]).to.contain("findFiles failed");
+      expect((cmd as any).workspaceScan).to.be.undefined;
+    });
+
+    it("runs the queued login pass when the active scan rejects", async () => {
+      const { stub, passes } = controllableScan();
+      (cmd as any).startWorkspaceScan(); // startup scan
+      (cmd as any).startWorkspaceScan(); // login while it is running
+
+      passes[0].reject(new Error("findFiles failed"));
+      await settle();
+      expect(logs.error.calledOnce).to.be.true;
+      expect(logs.error.firstCall.args[0]).to.contain("findFiles failed");
+      expect(stub.callCount).to.equal(2);
+
+      passes[1].resolve();
+      await settle();
+      expect(stub.callCount).to.equal(2);
+      expect((cmd as any).workspaceScan).to.be.undefined;
+    });
+
+    it("does not retry a failed scan when nothing else requested one", async () => {
+      const { stub, passes } = controllableScan();
+      (cmd as any).startWorkspaceScan();
+      passes[0].reject(new Error("boom"));
+      await settle();
+      await settle();
+      expect(stub.callCount).to.equal(1);
+      expect(logs.error.calledOnce).to.be.true;
+      expect((cmd as any).workspaceScan).to.be.undefined;
+    });
+
+    it("skips the queued pass when OSS Realtime is disabled mid-scan", async () => {
+      const { stub, passes } = controllableScan();
+      (cmd as any).startWorkspaceScan();
+      (cmd as any).startWorkspaceScan();
+      isActive.returns(false);
+
+      passes[0].resolve();
+      await settle();
+      expect(stub.callCount).to.equal(1);
+      expect((cmd as any).workspaceScan).to.be.undefined;
+      expect((cmd as any).workspaceScanPending).to.be.false;
+    });
+
+    it("drops the queued pass when the scanner is disposed mid-scan", async () => {
+      const { stub, passes } = controllableScan();
+      (cmd as any).startWorkspaceScan();
+      (cmd as any).startWorkspaceScan();
+      await cmd.dispose();
+
+      passes[0].resolve();
+      await settle();
+      expect(stub.callCount).to.equal(1);
+      expect((cmd as any).workspaceScan).to.be.undefined;
+    });
+
+    it("runs a fresh scan after a failure", async () => {
+      const { stub, passes } = controllableScan();
+      (cmd as any).startWorkspaceScan();
+      passes[0].reject("not an Error");
+      await settle();
+      expect(logs.error.firstCall.args[0]).to.contain("not an Error");
+
+      (cmd as any).startWorkspaceScan();
+      expect(stub.callCount).to.equal(2);
+      passes[1].resolve();
+      await settle();
+      expect((cmd as any).workspaceScan).to.be.undefined;
+    });
+
+    it("runs a fresh scan after being disabled and re-enabled", async () => {
+      const { stub, passes } = controllableScan();
+      (cmd as any).startWorkspaceScan();
+      (cmd as any).startWorkspaceScan();
+      isActive.returns(false);
+      passes[0].resolve();
+      await settle();
+      expect(stub.callCount).to.equal(1);
+
+      isActive.returns(true);
+      (cmd as any).startWorkspaceScan();
+      expect(stub.callCount).to.equal(2);
+      passes[1].resolve();
+      await settle();
+      expect((cmd as any).workspaceScan).to.be.undefined;
+    });
+
+    it("re-enabling while a stale pass is still running queues exactly one more pass", async () => {
+      const { stub, passes } = controllableScan();
+      (cmd as any).startWorkspaceScan();
+      (cmd as any).startWorkspaceScan();
+      await cmd.dispose(); // disabled: queue dropped, pass 1 still in flight
+      (cmd as any).startWorkspaceScan(); // re-enabled before pass 1 finishes
+
+      passes[0].resolve();
+      await settle();
+      expect(stub.callCount).to.equal(2);
+      passes[1].resolve();
+      await settle();
+      expect(stub.callCount).to.equal(2);
+      expect((cmd as any).workspaceScan).to.be.undefined;
+    });
+  });
 });
