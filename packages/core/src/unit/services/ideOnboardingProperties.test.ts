@@ -12,7 +12,6 @@ import {
   getIdeOnboardingConfigKeys,
   IdeOnboardingValues,
   setIdeOnboardingAuthenticated,
-  readSeverityThresholdFromFile,
   toIdeSeverityThreshold,
   writeIdeOnboardingProperties,
 } from "../../services/ideOnboardingProperties";
@@ -242,12 +241,6 @@ describe("cx_severity_threshold in the IDE file", () => {
     expect(thresholdLine()).to.equal("cx_severity_threshold=low");
   });
 
-  it("reads the last valid value, ignoring case, comments and a BOM", () => {
-    expect(readSeverityThresholdFromFile("# cx_severity_threshold=critical\ncx_severity_threshold=High\n")).to.equal("high");
-    expect(readSeverityThresholdFromFile("cx_severity_threshold=medium\ncx_severity_threshold=\n")).to.equal(undefined);
-    expect(readSeverityThresholdFromFile("\uFEFFcx_severity_threshold=critical\r\n")).to.equal("critical");
-    expect(readSeverityThresholdFromFile("cx_schema_version=1\n")).to.equal(undefined);
-  });
 });
 
 describe("cx_severity_threshold from the UI setting", () => {

@@ -23,8 +23,8 @@ export const BOM_PATTERN = new RegExp("^" + String.fromCharCode(0xfeff));
 export const IDE_SEVERITY_THRESHOLD_DEFAULT = "low";
 
 /**
- * Maps the "Severity Threshold" UI setting (Critical | High | Medium | Low | Informational) to the file value.
- * The file has no "informational" level; it is the same as "low", the lowest level it supports.
+ * Maps the "Severity Threshold" UI setting (Critical | High | Medium | Low) to the file value.
+ * Values the file does not accept fall back to "low".
  */
 export function toIdeSeverityThreshold(uiValue: string | undefined): string {
 	const value = (uiValue ?? "").trim().toLowerCase();
@@ -62,24 +62,7 @@ export function buildIdeOnboardingProperties(values: IdeOnboardingValues, update
 	return lines.join("\n") + "\n";
 }
 
-const SEVERITY_THRESHOLD_KEY = "cx_severity_threshold";
 const SEVERITY_THRESHOLDS = ["low", "medium", "high", "critical"];
-
-/** The valid cx_severity_threshold in the file (the last line wins, as ast-cli reads it), or undefined. */
-export function readSeverityThresholdFromFile(content: string): string | undefined {
-	let value: string | undefined;
-	for (const raw of content.replace(BOM_PATTERN, "").split(/\r?\n/)) {
-		const line = raw.trim();
-		const eq = line.indexOf("=");
-		if (line.startsWith("#") || eq === -1) {
-			continue;
-		}
-		if (line.slice(0, eq).trim() === SEVERITY_THRESHOLD_KEY) {
-			value = line.slice(eq + 1).trim().toLowerCase();
-		}
-	}
-	return value !== undefined && SEVERITY_THRESHOLDS.includes(value) ? value : undefined;
-}
 
 /** Content without the timestamp line, used to detect "unchanged except for the timestamp". */
 function withoutTimestamp(content: string): string {
