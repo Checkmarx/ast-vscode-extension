@@ -25,12 +25,41 @@ export class OssScannerCommand extends BaseScannerCommand {
       AuthService.getInstance(context, logs).onDidLogin(() => {
         if (this.configManager.isScannerActive(this.config)) {
           // Logout clears findings without closing manifests or removing file listeners.
-          void this.scanAllManifestFilesInWorkspace().catch((error) => {
-            this.logs.error(`${this.config.errorMessage}: ${error.message}`);
-          });
+          this.startWorkspaceScan();
         }
       })
     );
+  }
+
+  private workspaceScan: Promise<void> | undefined;
+  private workspaceScanPending = false;
+
+  private requestWorkspaceScan(): Promise<void> {
+    if (this.workspaceScan) {
+      this.workspaceScanPending = true;
+      return this.workspaceScan;
+    }
+    this.workspaceScan = (async () => {
+      try {
+        do {
+          this.workspaceScanPending = false;
+          try {
+            await this.scanAllManifestFilesInWorkspace();
+          } catch (error: unknown) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.logs.error(`${this.config.errorMessage}: ${message}`);
+          }
+        } while (this.workspaceScanPending && this.configManager.isScannerActive(this.config));
+      } finally {
+        this.workspaceScanPending = false;
+        this.workspaceScan = undefined;
+      }
+    })();
+    return this.workspaceScan;
+  }
+
+  private startWorkspaceScan(): void {
+    void this.requestWorkspaceScan();
   }
 
   protected async initializeScanner(): Promise<void> {
@@ -47,7 +76,7 @@ export class OssScannerCommand extends BaseScannerCommand {
       { provideHover: (doc, pos) => this.getHover(doc, pos, scanner) }
     );
 
-    this.scanAllManifestFilesInWorkspace();
+    this.startWorkspaceScan();
   }
 
   private hoverProviderDisposable: vscode.Disposable | undefined;
@@ -182,6 +211,8 @@ export class OssScannerCommand extends BaseScannerCommand {
     }
   }
   public async dispose(): Promise<void> {
+    // Drop any queued workspace pass so it cannot start after disposal.
+    this.workspaceScanPending = false;
     await super.dispose();
     this.scannerService.dispose();
     this.hoverProviderDisposable?.dispose();
