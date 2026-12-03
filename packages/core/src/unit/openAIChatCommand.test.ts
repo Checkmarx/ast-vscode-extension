@@ -572,13 +572,14 @@ describe("CopilotChatCommand", () => {
         expect(handlerStub.calledOnceWithExactly(prompt)).to.be.true;
       });
 
-      it("should not use the Antigravity handler when Prefer Native AI Assistant is unchecked", async () => {
+      it("should fall back to the Antigravity handler when Prefer Native AI Assistant is unchecked and no Claude or Codex is selected", async () => {
+        // Same as Kiro, Windsurf and Cursor: with the dropdown on Copilot, the native IDE chat is the fallback
         (vscode.env as any).appName = "Antigravity IDE";
         stubPreferNative(false);
 
-        await copilotChatCommand["openChatWithPrompt"](prompt).catch(() => undefined);
+        await copilotChatCommand["openChatWithPrompt"](prompt);
 
-        expect(handlerStub.called).to.be.false;
+        expect(handlerStub.calledOnceWithExactly(prompt)).to.be.true;
       });
 
       it("should not use the Antigravity handler in other IDEs", async () => {
