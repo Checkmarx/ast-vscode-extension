@@ -34,7 +34,7 @@ export class AuthService {
   private constructor(extensionContext: vscode.ExtensionContext, logs?: Logs) {
     this.logs = logs;
     this.context = extensionContext;
-    extensionContext.subscriptions.push(this.loginEmitter);
+    extensionContext.subscriptions?.push(this.loginEmitter);
     initialize(extensionContext);
   }
 

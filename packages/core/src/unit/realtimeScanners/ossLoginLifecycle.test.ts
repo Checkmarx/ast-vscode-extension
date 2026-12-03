@@ -100,4 +100,10 @@ describe("OSS login lifecycle (AST-181552)", () => {
     await settle();
     expect(scan.callCount).to.equal(1);
   });
+
+  it("creates AuthService from a context without subscriptions (integration harness)", () => {
+    (AuthService as any).instance = undefined;
+    const minimalContext: any = { secrets: context.secrets, globalState: context.globalState };
+    expect(() => AuthService.getInstance(minimalContext)).to.not.throw();
+  });
 });
