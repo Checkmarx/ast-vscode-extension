@@ -15,6 +15,7 @@ import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/di
 import { IgnoreFileManager } from "../../common/ignoreFileManager";
 import { logScanResults } from "../common";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { getSeverityThreshold } from "../../../utils/severityThreshold";
 
 export class IacScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -144,16 +145,19 @@ export class IacScannerService extends BaseScannerService {
 				? ignoreManager.getIgnoredPackagesTempFile()
 				: undefined;
 
-			const scanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), ignoredPackagesFile || "");
+			const scanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), ignoredPackagesFile || "", getSeverityThreshold());
 
-			let fullScanResults = scanResults;
+			// The CLI returns only the findings at or above the severity threshold; the ignore list is maintained
+			// against an unfiltered scan so entries below the threshold are never removed
+			let unfilteredScanResults = scanResults;
 			if (ignoreManager.getIgnoredPackagesCount() > 0) {
-				fullScanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), "");
+				unfilteredScanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), "");
 			}
+			const fullScanResults = unfilteredScanResults;
 
 			logScanResults("iac", fullScanResults);
 
-			ignoreManager.removeMissingIac(fullScanResults, filePath);
+			ignoreManager.removeMissingIac(unfilteredScanResults, filePath);
 
 			this.updateProblems(scanResults, document.uri);
 

@@ -12,6 +12,7 @@ import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/di
 import { minimatch } from "minimatch";
 import { IgnoreFileManager } from "../../common/ignoreFileManager";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { getSeverityThreshold } from "../../../utils/severityThreshold";
 
 export class OssScannerService extends BaseScannerService {
   private themeChangeListener: vscode.Disposable | undefined;
@@ -178,7 +179,7 @@ export class OssScannerService extends BaseScannerService {
         ? IgnoreFileManagerInstance.getIgnoredPackagesTempFile()
         : undefined;
 
-      const scanResults = await cx.ossScanResults(mainTempPath, ignoredPackagesFile || "");
+      const scanResults = await cx.ossScanResults(mainTempPath, ignoredPackagesFile || "", getSeverityThreshold());
 
       const fullScanResults = IgnoreFileManager.getInstance().getIgnoredPackagesCount() > 0
         ? await cx.ossScanResults(mainTempPath, "")

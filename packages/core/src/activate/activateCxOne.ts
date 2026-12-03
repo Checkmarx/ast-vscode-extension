@@ -3,6 +3,7 @@
  * [CHECKMARX-ONE] Cloud-based scanning features
  */
 
+import { SEVERITY_THRESHOLD_SETTING } from "../utils/severityThreshold";
 import * as vscode from 'vscode';
 import { AstResultsProvider } from '../views/resultsView/astResultsProvider';
 import { AstResultsPromoProvider } from '../views/resultsView/astResultsPromoProvider';
@@ -392,6 +393,14 @@ async function setupRealtimeScanners(context: vscode.ExtensionContext, logs: Log
     await scannerRegistry.activateAllScanners();
 
     const configListener = configManager.registerConfigChangeListener((section) => {
+        if (section(SEVERITY_THRESHOLD_SETTING)) {
+            scannerRegistry.rescanOpenDocuments().catch((error) => {
+                logs.warn("Failed to rescan after the severity threshold changed.");
+                console.error(error);
+            });
+            return;
+        }
+
         const ossEffected = section(`${constants.getOssRealtimeScanner()}.${constants.activateOssRealtimeScanner}`);
         if (ossEffected) {
             scannerRegistry.getScanner(constants.ossRealtimeScannerEngineName)?.register();

@@ -183,6 +183,20 @@
             ],
             "default": "docker"
           },
+          "Checkmarx.Severity Threshold": {
+            "type": "string",
+            "order": 7,
+            "description": "Select the minimum severity for Dev Assist scans. Vulnerabilities at or above the selected level will be included in the scan results. (Default: High)",
+            "markdownDescription": "Select the minimum severity for Dev Assist scans. Vulnerabilities at or above the selected level will be included in the scan results. (Default: High)",
+            "enum": [
+              "Critical",
+              "High",
+              "Medium",
+              "Low",
+              "Informational"
+            ],
+            "default": "High"
+          },
           "checkmarxDeveloperAssist.Prefer Native AI Assistant": {
             "type": "boolean",
             "default": true,
@@ -192,7 +206,7 @@
           "checkmarxDeveloperAssist.AI Assistant": {
             "type": "string",
             "description": "AI Assistant",
-            "markdownDescription": "Select the AI Assistant to use for remediation. For non-VS Code IDEs (Cursor, Windsurf, Kiro), when **Prefer Native AI Assistant** is enabled this setting is ignored.",
+            "markdownDescription": "Select the AI Assistant to use for remediation. For non-VS Code IDEs (Cursor, Windsurf, Kiro, Antigravity), when **Prefer Native AI Assistant** is enabled this setting is ignored.",
             "enum": [
               "Copilot",
               "Claude",
