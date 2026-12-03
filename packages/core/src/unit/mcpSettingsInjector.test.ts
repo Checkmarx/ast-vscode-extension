@@ -626,6 +626,54 @@ describe("MCP Settings Injector", () => {
     });
   });
 
+  describe("Antigravity MCP config", () => {
+    const antigravityPath = path.join("/home/user", ".gemini", "config", "mcp_config.json");
+
+    beforeEach(() => {
+      (utils.isIDE as sinon.SinonStub).withArgs(constants.antigravityAgent).returns(true);
+      sandbox.stub(aiAssistantUtil, "resolveMcpTargets").returns(["ide-native-json"]);
+    });
+
+    function useMcpAuthMode(mode: string) {
+      (vscode.workspace.getConfiguration as sinon.SinonStub).returns({
+        get: sandbox.stub().callsFake((key?: string) => (key === "MCP Authentication" ? mode : {})),
+        update: sandbox.stub().resolves(),
+        has: sandbox.stub().returns(true),
+        inspect: sandbox.stub().returns(undefined),
+      } as any);
+    }
+
+    /** The server entry written to Antigravity's mcp_config.json. */
+    function writtenAntigravityEntry(): Record<string, any> {
+      const call = (fsStubs.writeFileSync as sinon.SinonStub).getCalls().find(c => c.args[0] === antigravityPath);
+      expect(call, "mcp_config.json was not written").to.not.be.undefined;
+      const config = JSON.parse(call!.args[1] as string);
+      return config.mcpServers[getCheckmarxMcpServerName()];
+    }
+
+    it("OAuth: writes a remote server using the serverUrl key, with no url key", async () => {
+      useMcpAuthMode("OAuth");
+
+      await initializeMcpConfiguration(validMockJwt);
+
+      const entry = writtenAntigravityEntry();
+      expect(entry.serverUrl).to.match(/\/api\/security-mcp\/mcp\/[^/]+$/);
+      expect(entry).to.not.have.property("url");
+    });
+
+    it("Token Based: writes serverUrl and the Antigravity cx-origin header", async () => {
+      useMcpAuthMode("Token Based");
+
+      await initializeMcpConfiguration(validMockJwt);
+
+      const entry = writtenAntigravityEntry();
+      expect(entry.serverUrl).to.match(/\/api\/security-mcp\/mcp$/);
+      expect(entry).to.not.have.property("url");
+      expect(entry.headers["cx-origin"]).to.equal("Antigravity");
+      expect(entry.headers["Authorization"]).to.equal(validMockJwt);
+    });
+  });
+
   describe("error handling", () => {
     it("should handle JSON parse errors gracefully", async () => {
       (fs.existsSync as sinon.SinonStub).returns(true);

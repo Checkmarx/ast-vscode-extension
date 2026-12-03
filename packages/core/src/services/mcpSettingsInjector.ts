@@ -493,7 +493,7 @@ function getMcpConfigPath(): string {
 	if (isIDE(constants.kiroAgent)) {
 		return path.join(homeDir, ".kiro", "settings", "mcp.json");
 	}
-	// Antigravity IDE: mcpServers key, remote servers use `serverUrl` (like Windsurf)
+	// Antigravity IDE: mcpServers key, remote servers use `serverUrl` (like Windsurf). Source: https://antigravity.google/docs/mcp
 	if (isIDE(constants.antigravityAgent)) {
 		return path.join(homeDir, ".gemini", "config", "mcp_config.json");
 	}
@@ -587,7 +587,7 @@ async function removeMcpFromJsonFile(): Promise<void> {
 	const fileContent = fs.readFileSync(mcpConfigPath, "utf-8");
 	const mcpConfig: McpConfig = JSON.parse(fileContent);
 
-	// Remove from mcpServers (for Cursor, Windsurf, Kiro)
+	// Remove from mcpServers (for Cursor, Windsurf, Kiro, Antigravity; the path comes from getMcpConfigPath)
 	if (mcpConfig.mcpServers && hasCheckmarxServer(mcpConfig.mcpServers)) {
 		mcpConfig.mcpServers = withoutCheckmarxServers(mcpConfig.mcpServers);
 		fs.writeFileSync(mcpConfigPath, JSON.stringify(mcpConfig, null, 2), "utf-8");

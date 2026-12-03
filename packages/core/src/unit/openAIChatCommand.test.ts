@@ -518,25 +518,36 @@ describe("CopilotChatCommand", () => {
       expect(executeCommandStub.calledWith("antigravity.addContext", prompt)).to.be.true;
     });
 
-    it("should restore the original clipboard after a successful send", async () => {
+    it("should not touch the clipboard on a successful send", async () => {
       await runHandler();
 
-      expect(writeTextStub.firstCall.args[0]).to.equal(prompt);
-      expect(writeTextStub.lastCall.args[0]).to.equal("original clipboard");
+      expect(writeTextStub.called).to.be.false;
+      expect(readTextStub.called).to.be.false;
     });
 
-    it("should log the error and leave the prompt on the clipboard when a command fails", async () => {
+    it("should log the error, copy the prompt to the clipboard and tell the user when a command fails", async () => {
+      const infoStub = vscode.window.showInformationMessage as sinon.SinonStub;
       executeCommandStub.withArgs("antigravity.addContext").rejects(new Error("command 'antigravity.addContext' not found"));
-      // First read is the user's clipboard before the send; later reads see the prompt still sitting there
-      readTextStub.onFirstCall().resolves("original clipboard");
-      readTextStub.resolves(prompt);
 
       await runHandler();
 
-      // Same safety net as the other IDEs: the user can paste the prompt manually
       expect((mockLogs.error as sinon.SinonStub).called).to.be.true;
       expect(executeCommandStub.calledWith("antigravity.triggerSend")).to.be.false;
-      expect(writeTextStub.calledWith("original clipboard")).to.be.false;
+      // Same safety net as the other IDEs: the prompt is on the clipboard for manual pasting
+      expect(writeTextStub.calledOnceWithExactly(prompt)).to.be.true;
+      expect(infoStub.calledOnce).to.be.true;
+      expect(infoStub.firstCall.args[0]).to.match(/copied to your clipboard/);
+    });
+
+    it("should still show the message when the clipboard write fails", async () => {
+      const infoStub = vscode.window.showInformationMessage as sinon.SinonStub;
+      executeCommandStub.withArgs("antigravity.triggerSend").rejects(new Error("boom"));
+      writeTextStub.rejects(new Error("clipboard unavailable"));
+
+      await runHandler();
+
+      expect((mockLogs.error as sinon.SinonStub).callCount).to.equal(2);
+      expect(infoStub.calledOnce).to.be.true;
     });
 
     describe("routing", () => {

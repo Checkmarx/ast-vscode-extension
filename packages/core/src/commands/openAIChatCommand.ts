@@ -37,6 +37,9 @@ import { AscaScannerService } from "../realtimeScanners/scanners/asca/ascaScanne
 import { ContainersScannerService } from '../realtimeScanners/scanners/containers/containersScannerService';
 import { cx } from "../cx";
 
+// Fixed waits for the Antigravity chat UI (no readiness signal is exposed for its hidden commands)
+const ANTIGRAVITY_NEW_CHAT_MOUNT_DELAY_MS = 1500;
+const ANTIGRAVITY_ADD_CONTEXT_SETTLE_DELAY_MS = 500;
 
 export class CopilotChatCommand {
     context: vscode.ExtensionContext;
@@ -215,21 +218,30 @@ export class CopilotChatCommand {
         await this.executeWithClipboard(question, executeFunction);
     }
 
-    private async handleAntigravityIDE(question: string) {
-        const executeFunction = async () => {
+    private async handleAntigravityIDE(question: string): Promise<void> {
+        // Prompt goes straight to addContext (clipboard untouched on success); no readiness signal exists, so waits are fixed delays.
+        try {
             // Always start from a fresh conversation
             await vscode.commands.executeCommand(constants.antigravityNewChatOpen);
             // Give the new conversation time to mount before filling it
-            await new Promise(resolve => setTimeout(resolve, 1500));
+            await new Promise(resolve => setTimeout(resolve, ANTIGRAVITY_NEW_CHAT_MOUNT_DELAY_MS));
             // addContext fills (and focuses) the chat input with the plain prompt text; it does not submit
             await vscode.commands.executeCommand(constants.antigravityAddContextCommand, question);
-            await new Promise(resolve => setTimeout(resolve, 500));
+            await new Promise(resolve => setTimeout(resolve, ANTIGRAVITY_ADD_CONTEXT_SETTLE_DELAY_MS));
             // triggerSend submits the input
             await vscode.commands.executeCommand(constants.antigravityTriggerSendCommand);
-        };
-
-        // Same safety net as the other IDEs: if a command fails, the prompt is left on the clipboard
-        await this.executeWithClipboard(question, executeFunction);
+        } catch (err) {
+            this.logs.error(`Failed to send prompt to Antigravity chat: ${err}`);
+            // Same safety net as the other IDEs: copy the prompt to the clipboard and tell the user, since the hidden commands may be renamed in a new Antigravity release
+            try {
+                await vscode.env.clipboard.writeText(question);
+            } catch (clipboardErr) {
+                this.logs.error(`Failed to copy prompt to clipboard: ${clipboardErr}`);
+            }
+            vscode.window.showInformationMessage(
+                "Could not send the prompt to Antigravity chat. It has been copied to your clipboard; paste it into the chat."
+            );
+        }
     }
 
     private setSelectedAIAssistant(userPreferenceAIAssistant: string, copilotAvailable: boolean, claudeAvailable: boolean, codexAvailable: boolean): string | null {
