@@ -40,33 +40,82 @@ export class ScannerRegistry {
     }
   }
 
+  private rescanGeneration = 0;
+
+  private getServiceOf(command: IScannerCommand): (IScannerService & { clearAllScanState?: () => void }) | undefined {
+    return (command as unknown as { getScannerService?: () => IScannerService & { clearAllScanState?: () => void } }).getScannerService?.();
+  }
+
+  private isActive(service: IScannerService | undefined): boolean {
+    return service !== undefined && this.configManager.isScannerActive((service as unknown as { config: IScannerConfig }).config);
+  }
+
+  /** Clears every scanner's results and decorations; only used when the severity threshold changes. */
+  public clearAllScanState(): void {
+    for (const command of this.scanners.values()) {
+      this.getServiceOf(command)?.clearAllScanState?.();
+    }
+  }
+
+  private async findManifestUris(): Promise<vscode.Uri[]> {
+    const unique = new Map<string, vscode.Uri>();
+    for (const pattern of constants.supportedManifestFilePatterns) {
+      for (const uri of await vscode.workspace.findFiles(pattern)) {
+        unique.set(uri.toString(), uri);
+      }
+    }
+    return [...unique.values()];
+  }
+
   /**
-   * Re-runs every enabled scanner after the severity threshold changed: the OSS scanner rescans all manifest
-   * files in the workspace, every other scanner rescans the open documents.
+   * Re-runs every enabled scanner after the severity threshold changed. Clears all results first, then scans in
+   * priority order: the focused file, the other open files, then the OSS manifest files. A newer threshold change
+   * stops the older run before it writes anything.
    */
   async rescanOpenDocuments(): Promise<void> {
-    for (const [id, command] of this.scanners.entries()) {
-      const service = (command as unknown as { getScannerService?: () => IScannerService }).getScannerService?.();
-      if (!service || !this.configManager.isScannerActive((service as unknown as { config: IScannerConfig }).config)) {
+    const generation = ++this.rescanGeneration;
+    const isCurrent = () => generation === this.rescanGeneration;
+
+    this.clearAllScanState();
+
+    const documents: vscode.TextDocument[] = [];
+    const seen = new Set<string>();
+    for (const document of [vscode.window.activeTextEditor?.document, ...vscode.workspace.textDocuments]) {
+      if (!document || seen.has(document.uri.toString())) {
         continue;
       }
-      if (id === constants.ossRealtimeScannerEngineName) {
-        try {
-          await (command as OssScannerCommand).scanAllManifestFilesInWorkspace();
-        } catch (error) {
-          this.logs.warn("Failed to rescan manifest files after the severity threshold changed.");
-          console.error(error);
+      seen.add(document.uri.toString());
+      documents.push(document);
+    }
+
+    for (const document of documents) {
+      for (const [id, command] of this.scanners.entries()) {
+        if (!isCurrent()) {
+          return;
         }
-        continue;
-      }
-      for (const document of vscode.workspace.textDocuments) {
-        if (!service.shouldScanFile(document)) {
+        const service = this.getServiceOf(command);
+        if (!service || !this.isActive(service) || !service.shouldScanFile(document)) {
           continue;
         }
         try {
           await service.scan(document, this.logs);
         } catch (error) {
-          this.logs.warn(`Failed to rescan ${document.uri.fsPath} after the severity threshold changed.`);
+          this.logs.warn("Failed to rescan " + document.uri.fsPath + " after the severity threshold changed.");
+          console.error(error);
+        }
+      }
+    }
+
+    const ossCommand = this.scanners.get(constants.ossRealtimeScannerEngineName) as OssScannerCommand | undefined;
+    if (ossCommand && this.isActive(this.getServiceOf(ossCommand))) {
+      for (const uri of await this.findManifestUris()) {
+        if (!isCurrent()) {
+          return;
+        }
+        try {
+          await ossCommand.scanManifestFile(uri);
+        } catch (error) {
+          this.logs.warn("Failed to rescan manifest file " + uri.fsPath + " after the severity threshold changed.");
           console.error(error);
         }
       }

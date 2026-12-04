@@ -12,7 +12,7 @@ import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/di
 import { cx } from "../../../cx";
 import { logScanResults } from "../common";
 import { ThemeUtils } from "../../../utils/themeUtils";
-import { getSeverityThreshold } from "../../../utils/severityThreshold";
+import { getSeverityThreshold, isVisibleForThreshold } from "../../../utils/severityThreshold";
 
 export class SecretsScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -137,6 +137,8 @@ export class SecretsScannerService extends BaseScannerService {
 			logScanResults("secrets", fullScanResults);
 
 			Object.entries(ignoredData).forEach(([, entry]) => {
+        // Hide the ignored gutter for entries below the current severity threshold; the entry stays in the ignore file
+        if (!isVisibleForThreshold(entry.severity, getSeverityThreshold())) { return; }
 				if (entry.type !== constants.secretsScannerEngineName) { return; }
 				const fileEntry = this.findActiveFileEntry(entry, relativePath);
 				if (!fileEntry) { return; }
@@ -321,6 +323,15 @@ export class SecretsScannerService extends BaseScannerService {
 		Object.values(this.decorationsMap).forEach(map => map.delete(filePath));
 	}
 
+
+	/** Clears all results and decorations for this scanner; only used when the severity threshold changes. */
+	public clearAllScanState(): void {
+	  this.diagnosticCollection.clear();
+	  this.diagnosticsMap.clear();
+	  this.secretsHoverData.clear();
+	  Object.values(this.decorationsMap).forEach(map => map.clear());
+	  vscode.window.visibleTextEditors.forEach(editor => this.applyDecorations(editor.document.uri));
+	}
 
 	public async clearProblems(): Promise<void> {
 		await super.clearProblems();

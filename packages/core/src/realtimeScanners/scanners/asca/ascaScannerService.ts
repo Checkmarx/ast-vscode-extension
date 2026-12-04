@@ -400,6 +400,15 @@ export class AscaScannerService extends BaseScannerService {
 		this.applyDecorations(uri);
 	}
 
+	/** Clears all results and decorations for this scanner; only used when the severity threshold changes. */
+	public clearAllScanState(): void {
+	  this.diagnosticCollection.clear();
+	  this.diagnosticsMap.clear();
+	  this.ascaHoverData.clear();
+	  Object.values(this.decorationsMap).forEach(map => map.clear());
+	  vscode.window.visibleTextEditors.forEach(editor => this.applyDecorations(editor.document.uri));
+	}
+
 	public async clearProblems(): Promise<void> {
 		await super.clearProblems();
 		this.clearDecorationsFromEditors(this.decorationTypes);

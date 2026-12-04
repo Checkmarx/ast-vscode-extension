@@ -13,7 +13,7 @@ import { minimatch } from "minimatch";
 import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/dist/main/containersRealtime/CxRealtimeEngineStatus";
 import { IgnoreFileManager } from "../../common/ignoreFileManager";
 import { ThemeUtils } from "../../../utils/themeUtils";
-import { getSeverityThreshold } from "../../../utils/severityThreshold";
+import { getSeverityThreshold, isVisibleForThreshold } from "../../../utils/severityThreshold";
 
 export class ContainersScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -381,6 +381,8 @@ export class ContainersScannerService extends BaseScannerService {
 		});
 
 		Object.entries(ignoredData).forEach(([, entry]) => {
+        // Hide the ignored gutter for entries below the current severity threshold; the entry stays in the ignore file
+        if (!isVisibleForThreshold(entry.severity, getSeverityThreshold())) { return; }
 			if (entry.type !== constants.containersRealtimeScannerEngineName) { return; }
 			const fileEntry = this.findActiveFileEntry(entry, relativePath);
 			if (!fileEntry) { return; }
@@ -593,6 +595,16 @@ export class ContainersScannerService extends BaseScannerService {
 			const vscodeUri = vscode.Uri.file(filePath);
 			this.diagnosticCollection.set(vscodeUri, diagnostics);
 		});
+	}
+
+	/** Clears all results and decorations for this scanner; only used when the severity threshold changes. */
+	public clearAllScanState(): void {
+	  this.diagnosticCollection.clear();
+	  this.diagnosticsMap.clear();
+	  this.containersHoverData.clear();
+	  this.lastFullScanResults = [];
+	  Object.values(this.decorationsMap).forEach(map => map.clear());
+	  vscode.window.visibleTextEditors.forEach(editor => this.applyDecorations(editor.document.uri));
 	}
 
 	public async clearProblems(): Promise<void> {
