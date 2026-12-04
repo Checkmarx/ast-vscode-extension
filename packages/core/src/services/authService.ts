@@ -26,12 +26,15 @@ interface OAuthConfig {
 
 export class AuthService {
   private static instance: AuthService;
+  private readonly loginEmitter = new vscode.EventEmitter<void>();
+  public readonly onDidLogin = this.loginEmitter.event;
   private server: http.Server | null = null;
   private readonly context: vscode.ExtensionContext;
   private readonly logs: Logs | undefined;
   private constructor(extensionContext: vscode.ExtensionContext, logs?: Logs) {
     this.logs = logs;
     this.context = extensionContext;
+    extensionContext.subscriptions?.push(this.loginEmitter);
     initialize(extensionContext);
   }
 
@@ -396,6 +399,7 @@ export class AuthService {
         await vscode.commands.executeCommand(commands.refreshTree);
       }
       await vscode.commands.executeCommand(commands.updateCxOneAssist);
+      this.loginEmitter.fire();
     }
 
   }
