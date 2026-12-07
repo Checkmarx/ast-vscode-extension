@@ -125,10 +125,12 @@ describe("ScannerRegistry", () => {
     const serviceOf = (id: string) =>
       (registry.getScanner(id) as any).getScannerService();
 
-    it("scans all workspace manifests for OSS and open documents for the other enabled scanners", async () => {
+    it("scans open documents with every enabled scanner, then every workspace manifest with OSS", async () => {
       sandbox.stub(configManager, "isScannerActive").returns(true);
       const ossCommand = registry.getScanner(constants.ossRealtimeScannerEngineName) as any;
-      const manifestStub = sandbox.stub(ossCommand, "scanAllManifestFilesInWorkspace").resolves();
+      const manifestUri = { fsPath: "/ws/package.json", toString: () => "file:///ws/package.json" } as any;
+      sandbox.stub(registry as any, "findManifestUris").resolves([manifestUri]);
+      const manifestStub = sandbox.stub(ossCommand, "scanManifestFile").resolves();
       const ossScan = sandbox.stub(serviceOf(constants.ossRealtimeScannerEngineName), "scan").resolves();
       const scanStubs = [
         constants.secretsScannerEngineName,
@@ -143,7 +145,7 @@ describe("ScannerRegistry", () => {
 
       await registry.rescanOpenDocuments();
 
-      expect(manifestStub.calledOnce).to.be.true;
+      expect(manifestStub.calledOnceWith(manifestUri)).to.be.true;
       expect(ossScan.called).to.be.false;
       scanStubs.forEach((s) => expect(s.calledOnceWith(doc, logs)).to.be.true);
     });
@@ -151,7 +153,8 @@ describe("ScannerRegistry", () => {
     it("skips scanners that are not enabled", async () => {
       sandbox.stub(configManager, "isScannerActive").returns(false);
       const ossCommand = registry.getScanner(constants.ossRealtimeScannerEngineName) as any;
-      const manifestStub = sandbox.stub(ossCommand, "scanAllManifestFilesInWorkspace").resolves();
+      sandbox.stub(registry as any, "findManifestUris").resolves([{ fsPath: "/ws/package.json", toString: () => "file:///ws/package.json" }]);
+      const manifestStub = sandbox.stub(ossCommand, "scanManifestFile").resolves();
       const scanStub = sandbox.stub(serviceOf(constants.secretsScannerEngineName), "scan").resolves();
 
       await registry.rescanOpenDocuments();
@@ -163,7 +166,8 @@ describe("ScannerRegistry", () => {
     it("skips files a scanner does not want and keeps going when a scan fails", async () => {
       sandbox.stub(configManager, "isScannerActive").returns(true);
       const ossCommand = registry.getScanner(constants.ossRealtimeScannerEngineName) as any;
-      sandbox.stub(ossCommand, "scanAllManifestFilesInWorkspace").resolves();
+      sandbox.stub(registry as any, "findManifestUris").resolves([]);
+      sandbox.stub(ossCommand, "scanManifestFile").resolves();
       const secrets = serviceOf(constants.secretsScannerEngineName);
       sandbox.stub(secrets, "shouldScanFile").returns(false);
       const secretsScan = sandbox.stub(secrets, "scan").resolves();
