@@ -35,6 +35,9 @@ import {
   setPluginDetectedForTests,
   SelfHealingPromptState,
   setCopilotCliDeps,
+  setClaudeCliDeps,
+  getClaudeInstalledPluginsPath,
+  getClaudeSettingsPath,
   stripJsonComments,
 } from "../../services/selfHealing";
 import { pathToFileURL } from "url";
@@ -94,6 +97,8 @@ describe("Checkmarx Self-Healing", () => {
     resetSelfHealingSessionState();
     // Never run the real Copilot CLI from the tests
     setCopilotCliDeps({ find: () => undefined, run: () => Promise.resolve({ ok: false, output: "not in tests" }) });
+    // ... nor the real Claude Code CLI
+    setClaudeCliDeps({ find: () => undefined, run: () => Promise.resolve({ ok: false, output: "not in tests" }) });
     setExtensionConfig({
       extensionId: "cx-dev-assist",
       commandPrefix: "cx-dev-assist",
@@ -106,6 +111,7 @@ describe("Checkmarx Self-Healing", () => {
   afterEach(() => {
     sandbox.restore();
     setCopilotCliDeps();
+    setClaudeCliDeps();
     osAny.homedir = originalHomedir;
     resetExtensionConfig();
     fs.rmSync(homeDir, { recursive: true, force: true });
@@ -354,6 +360,8 @@ describe("Checkmarx Self-Healing", () => {
           getVsCodeInstalledPluginsPath(homeDir),
           path.join(path.resolve(userDataDir), "User", "agent-plugins", "installed.json"),
           getVsCodeAgentPluginsCachePath(path.resolve(userDataDir)),
+          getClaudeInstalledPluginsPath(homeDir),
+          getClaudeSettingsPath(homeDir),
         ]);
       });
     });
@@ -629,8 +637,13 @@ describe("Checkmarx Self-Healing", () => {
       shownThisSession: false,
     };
 
-    it("asks to install Copilot when Copilot is missing", () => {
-      expect(decideSelfHealingPrompt({ ...base, copilotInstalled: false, pluginInstalled: false })).to.equal("installCopilot");
+    it("asks to install an assistant when neither Copilot nor Claude Code is installed", () => {
+      expect(decideSelfHealingPrompt({ ...base, copilotInstalled: false, pluginInstalled: false })).to.equal("installAssistant");
+      expect(decideSelfHealingPrompt({ ...base, copilotInstalled: false, claudeInstalled: false, pluginInstalled: false })).to.equal("installAssistant");
+    });
+
+    it("shows nothing when Claude Code is installed even without Copilot", () => {
+      expect(decideSelfHealingPrompt({ ...base, copilotInstalled: false, claudeInstalled: true })).to.equal(undefined);
     });
 
     it("shows nothing when everything is installed", () => {
@@ -665,17 +678,18 @@ describe("Checkmarx Self-Healing", () => {
       sandbox.stub(mock.extensions, "getExtension").returns(undefined);
     });
 
-    it("shows the Copilot message at most once per session", async () => {
+    it("shows the install-an-assistant message at most once per session", async () => {
       sandbox.stub(mock.workspace, "getConfiguration").callsFake(() => ({
         get: (key: string, def?: unknown) => (key === "Enable Self-Healing" ? true : def),
       }) as any);
       const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined);
-      expect(await maybeShowSelfHealingPrompt(context)).to.equal("installCopilot");
+      expect(await maybeShowSelfHealingPrompt(context)).to.equal("installAssistant");
       expect(await maybeShowSelfHealingPrompt(context)).to.equal(undefined);
       expect(show.calledOnce).to.equal(true);
       expect(show.firstCall.args).to.deep.equal([
-        selfHealingMessages.installCopilot,
+        selfHealingMessages.installAssistant,
         selfHealingMessages.installCopilotButton,
+        selfHealingMessages.installClaudeButton,
         selfHealingMessages.dontShowAgainButton,
       ]);
     });
