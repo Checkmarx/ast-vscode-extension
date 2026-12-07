@@ -637,35 +637,50 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
         expect(execute.calledWith(commands.installCxDevAssistPlugin, "claude")).to.equal(true);
       });
 
-      it("checks every installed assistant when the named one is not installed (the default is Copilot)", async () => {
+      it("says the named assistant is not installed instead of checking another one", async () => {
         installExtensions(claude);
         stubDropdown("Copilot");
-        const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
+        const show = sandbox.stub(mock.window, "showInformationMessage").resolves(selfHealingMessages.installCopilotButton as any);
+        const execute = sandbox.stub(mock.commands, "executeCommand").resolves(undefined as any);
         await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code");
-        expect((show.firstCall.args as any[])[0]).to.equal(pluginNeededFor(["claude"]));
+        await flush();
+        expect(show.firstCall.args).to.deep.equal([assistantNotInstalledMessage("copilot"), selfHealingMessages.installCopilotButton]);
+        expect(execute.calledWith("extension.open", constants.copilotChatExtensionId)).to.equal(true);
       });
 
-      it("checks every installed assistant and says only Copilot and Claude Code are supported for Codex", async () => {
+      it("asks to switch the assistant for Codex and turns the checkbox off, without checking the plugin", async () => {
         installExtensions(copilot, claude);
-        copilotPluginInstalled();
-        stubDropdown("Codex");
-        const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
-        await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code");
-        expect((show.firstCall.args as any[])[0]).to.equal(
-          `${pluginNeededFor(["claude"])} ${selfHealingMessages.unsupportedAssistant}`
+        const update = sandbox.stub().resolves(undefined);
+        sandbox.stub(mock.workspace, "getConfiguration").callsFake(
+          () =>
+            ({
+              get: (key: string, def?: unknown) =>
+                key === constants.aiAssistantConfigKey ? "Codex" : key === constants.activateSelfHealing ? true : def,
+              update,
+            }) as any
         );
-      });
-
-      it("adds the same note to the ready message for Codex", async () => {
-        installExtensions(copilot);
-        copilotPluginInstalled();
-        stubDropdown("Codex");
-        const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
+        const info = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
+        const warn = sandbox.stub(mock.window, "showWarningMessage").resolves(undefined as any);
         await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code");
-        expect(show.firstCall.args).to.deep.equal([`${selfHealingMessages.pluginReady} ${selfHealingMessages.unsupportedAssistant}`]);
+        expect(update.calledWith(constants.activateSelfHealing, false)).to.equal(true);
+        expect(warn.firstCall.args).to.deep.equal([selfHealingMessages.unsupportedAssistant]);
+        expect(selfHealingMessages.unsupportedAssistant).to.include("Switch the AI Assistant").and.to.include("to enable Self-Healing");
+        expect(info.called).to.equal(false);
       });
 
-      it("adds no note when the dropdown is unset or names a supported assistant", async () => {
+      it("shows only the newest result when the check is started again before it finishes", async () => {
+        installExtensions(claude);
+        installClaudePlugin();
+        stubDropdown("Claude");
+        const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
+        await Promise.all([
+          onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code"),
+          onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code"),
+        ]);
+        expect(show.callCount).to.equal(1);
+      });
+
+      it("shows the ready message when the dropdown is unset or names an installed assistant", async () => {
         installExtensions(claude);
         installClaudePlugin();
         for (const value of [undefined, "", "Claude"]) {

@@ -118,7 +118,7 @@ export const selfHealingMessages = {
 	claudeCliMissing: "Claude Code CLI is not available. Install the Checkmarx Dev Assist Plugin through Claude Code. Please refer to the installation documentation.",
 	installFailedGuide: "Could not install the Checkmarx Dev Assist Plugin. Please refer to the installation documentation.",
 	installFailedGuideClaude: "Could not install the Checkmarx Dev Assist Plugin for Claude Code. Please refer to the installation documentation.",
-	unsupportedAssistant: "Checkmarx Self-Healing supports only GitHub Copilot and Claude Code.",
+	unsupportedAssistant: "Checkmarx Self-Healing supports only GitHub Copilot and Claude Code. Switch the AI Assistant to Copilot or Claude to enable Self-Healing.",
 };
 
 /** The missing-plugin message naming the assistants that still need it ("GitHub Copilot and Claude Code"). */
@@ -651,20 +651,38 @@ export async function maybeShowSelfHealingPrompt(context: vscode.ExtensionContex
  * all have it shows the ready message, any missing shows a popup naming them with install and documentation
  * buttons. With no assistant extension detected, any plugin install counts. Never throws.
  */
+let turnOnRun = 0;
+
 export async function onSelfHealingTurnedOn(context: vscode.ExtensionContext, logs?: Logs, appName: string = vscode.env?.appName ?? ""): Promise<void> {
 	try {
 		if (!isSelfHealingSupportedHost(appName)) {
 			void vscode.window.showInformationMessage(`${selfHealingMessages.unsupportedEditor} (${appName})`);
 			return;
 		}
+		const run = ++turnOnRun;
 		const userDataDir = getVsCodeUserDataDir(context);
 		const choice = getSelfHealingAssistantChoice();
+		// Codex has no Self-Healing plugin: turn the checkbox off and ask the user to switch the assistant.
+		if (choice.unsupported) {
+			await setSelfHealingChecked(false);
+			syncIdeOnboardingProperties(logs ?? currentLogs);
+			void vscode.window.showWarningMessage(selfHealingMessages.unsupportedAssistant);
+			return;
+		}
 		const supportedInstalled = getInstalledSelfHealingAssistants();
-		// The "AI Assistant" dropdown decides which assistant is checked when it names an installed Copilot or
-		// Claude Code. Otherwise (Codex, or the named assistant is not installed) every installed one is checked.
-		const installed = choice.assistant && supportedInstalled.includes(choice.assistant) ? [choice.assistant] : supportedInstalled;
-		// Codex has no Self-Healing plugin: say so, next to the result of the check.
-		const note = (text: string): string => (choice.unsupported ? `${text} ${selfHealingMessages.unsupportedAssistant}` : text);
+		// The "AI Assistant" dropdown names an assistant that is not installed: say so instead of checking another one.
+		if (choice.assistant && !supportedInstalled.includes(choice.assistant)) {
+			const claude = choice.assistant === "claude";
+			const button = claude ? selfHealingMessages.installClaudeButton : selfHealingMessages.installCopilotButton;
+			void vscode.window.showInformationMessage(assistantNotInstalledMessage(choice.assistant), button).then(async selection => {
+				if (selection === button) {
+					await vscode.commands.executeCommand("extension.open", claude ? constants.claudeChatExtensionId : constants.copilotChatExtensionId);
+				}
+			});
+			return;
+		}
+		// The dropdown names an installed assistant: check only that one. Unset: check every installed one.
+		const installed = choice.assistant ? [choice.assistant] : supportedInstalled;
 		const missing: SelfHealingAssistant[] = [];
 		if (installed.length > 0) {
 			for (const assistant of installed) {
@@ -676,8 +694,12 @@ export async function onSelfHealingTurnedOn(context: vscode.ExtensionContext, lo
 			// No assistant extension detected: the plugin may still be installed for the CLI, so any install counts.
 			missing.push(...(["copilot", "claude"] as SelfHealingAssistant[]));
 		}
+		// A newer check (the checkbox or the dropdown changed meanwhile) owns the message: a stale one would pile up as a toast.
+		if (run !== turnOnRun) {
+			return;
+		}
 		if (missing.length === 0) {
-			void vscode.window.showInformationMessage(note(selfHealingMessages.pluginReady));
+			void vscode.window.showInformationMessage(selfHealingMessages.pluginReady);
 			return;
 		}
 		// With a single missing assistant the popup installs for exactly that one; with several it installs for all.
@@ -685,7 +707,7 @@ export async function onSelfHealingTurnedOn(context: vscode.ExtensionContext, lo
 		const guideAssistant: SelfHealingAssistant = missing.length === 1 ? missing[0] : "copilot";
 		const message = installed.length === 0 ? selfHealingMessages.pluginNeeded : pluginNeededFor(missing);
 		void vscode.window
-			.showInformationMessage(note(message), selfHealingMessages.installPluginButton, selfHealingMessages.installationGuideButton)
+			.showInformationMessage(message, selfHealingMessages.installPluginButton, selfHealingMessages.installationGuideButton)
 			.then(async selection => {
 				try {
 					if (selection === selfHealingMessages.installPluginButton) {
