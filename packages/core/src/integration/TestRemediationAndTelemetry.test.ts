@@ -50,7 +50,7 @@ describe('Integration: Remediation and Telemetry', function () {
     it('should send a click telemetry event and resolve to a boolean', async function () {
         const delivered = await cx.sendTelemetryEvent({
             eventType: 'click', subType: 'fixWithAIChat', engine: 'Oss', problemSeverity: 'High',
-            aiProvider: 'Copilot', status: 'Success', agent: 'VS Code', pluginType: 'IDE',
+            aiProvider: 'Copilot', status: 'success', agent: 'VS Code', pluginType: 'IDE',
             eventAttributes: { vulnerabilityId: 'lodash@4.17.20', remediationMode: 'DevAssist' },
         });
         expect(delivered).to.be.a('boolean');
@@ -58,8 +58,8 @@ describe('Integration: Remediation and Telemetry', function () {
 
     it('should send a scan telemetry event and resolve to a boolean', async function () {
         const delivered = await cx.sendTelemetryEvent({
-            eventType: 'Scan', subType: 'scantriggerd', engine: 'Asca', problemSeverity: 'High', totalCount: 1,
-            status: 'Success', statusResult: 'Critical=0, High=1, Medium=0, Low=0, Info=0', agent: 'VS Code', pluginType: 'IDE',
+            eventType: 'scan', subType: 'scantriggered', engine: 'Asca', problemSeverity: 'High', totalCount: 1,
+            status: 'success', statusResult: 'Critical=0, High=1, Medium=0, Low=0, Info=0', agent: 'VS Code', pluginType: 'IDE',
         });
         // With a CLI that lacks the analytics flags this falls back to the legacy format.
         expect(delivered).to.be.a('boolean');

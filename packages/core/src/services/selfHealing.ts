@@ -889,7 +889,7 @@ function sendSelfHealingTelemetry(enabled: boolean): void {
 			type: TELEMETRY_TYPE.settings,
 			subType: enabled ? "selfHealingEnabled" : "selfHealingDisabled",
 			aiProvider: getIdeInfo().nativeAiProvider ?? constants.vsCodeAgent,
-			status: "Success",
+			status: "success",
 		});
 	} catch {
 		// Telemetry is best effort

@@ -139,7 +139,7 @@ describe("installationTracker", () => {
 
       expect(stub.calledOnce).to.equal(true);
       const payload = stub.firstCall.args[0];
-      expect(payload).to.include({ eventType: "install", subType: "installation", status: "Success" });
+      expect(payload).to.include({ eventType: "install", subType: "installation", status: "success" });
       expect(payload.eventAttributes?.installationId).to.equal(id);
       expect(payload.eventAttributes?.installationTimestamp).to.be.a("string");
       expect(context.globalState.get(constants.getPendingInstallEventKey())).to.equal(undefined);
@@ -196,7 +196,7 @@ describe("installationTracker", () => {
       reportLoginFailure(context, "OAuth");
       await reportLoginSuccess(context, "APIKey");
       await flushPromises();
-      const failure = stub.getCalls().map((c) => c.args[0]).find((p) => p.status === "Failure");
+      const failure = stub.getCalls().map((c) => c.args[0]).find((p) => p.status === "failure");
       expect(failure).to.include({ eventType: "authentication", statusResult: "Authentication Failed." });
       expect(failure.eventAttributes.authMethod).to.equal("OAuth");
       expect(context.globalState.get(constants.getPendingLoginFailureKey())).to.equal(undefined);

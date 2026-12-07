@@ -241,7 +241,7 @@ describe("CxMock", () => {
     });
 
     it("sendTelemetryEvent records the payload and resolves to true", async () => {
-      const payload = { eventType: "Scan", subType: "scantriggerd", engine: "Asca", status: "Success" };
+      const payload = { eventType: "scan", subType: "scantriggered", engine: "Asca", status: "success" };
       const delivered = await (cx as any).sendTelemetryEvent(payload);
       expect(delivered).to.equal(true);
       expect((cx as any).sentTelemetryEvents).to.deep.include(payload);

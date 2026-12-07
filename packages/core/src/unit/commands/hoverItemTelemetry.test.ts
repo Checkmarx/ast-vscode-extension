@@ -70,7 +70,7 @@ describe("hoverItemTelemetry", () => {
         engine: "Oss",
         problemSeverity: "High",
         aiProvider: "Copilot",
-        status: "Success",
+        status: "success",
         statusResult: "Remediation completed successfully.",
       });
       expect(payload.eventAttributes).to.include({ vulnerabilityId: "lodash@4.17.20", remediationMode: "DevAssist" });
@@ -81,7 +81,7 @@ describe("hoverItemTelemetry", () => {
       emitRemediationEvent(secretsItem, null, "No AI assistant available");
       await flushPromises();
       const payload = stub.firstCall.args[0];
-      expect(payload).to.include({ status: "Failure", aiProvider: "" });
+      expect(payload).to.include({ status: "failure", aiProvider: "" });
       expect(payload.statusResult).to.equal("Remediation failed. Reason: No AI assistant available, Error Code: N/A");
     });
   });
@@ -101,24 +101,24 @@ describe("hoverItemTelemetry", () => {
       expect(stub.firstCall.args[0].aiProvider).to.equal(undefined);
     });
 
-    it("sends vulnerabilityId and no status or statusResult for viewDetails", async () => {
+    it("sends vulnerabilityId and the success statusResult for viewDetails", async () => {
       const stub = stubSendTelemetry(sandbox);
       emitHoverClickEvent("viewDetails", ossItem);
       await flushPromises();
       const payload = stub.firstCall.args[0];
       expect(payload).to.include({ eventType: "click", subType: "viewDetails" });
-      expect(payload.status).to.equal("Success");
-      expect(payload.statusResult).to.be.undefined;
+      expect(payload.status).to.equal("success");
+      expect(payload.statusResult).to.equal("Vulnerability details opened successfully.");
       expect(payload.eventAttributes).to.include({ vulnerabilityId: "lodash@4.17.20" });
     });
 
-    it("sends Success status for ignore events", async () => {
+    it("sends success status and statusResult for ignore events", async () => {
       const stub = stubSendTelemetry(sandbox);
       emitHoverClickEvent("ignoreAll", ossItem);
       await flushPromises();
       const payload = stub.firstCall.args[0];
-      expect(payload).to.include({ eventType: "click", subType: "ignoreAll", status: "Success" });
-      expect(payload.statusResult).to.be.undefined;
+      expect(payload).to.include({ eventType: "click", subType: "ignoreAll", status: "success" });
+      expect(payload.statusResult).to.equal("All vulnerabilities of this type ignored successfully.");
       expect(payload.eventAttributes).to.include({ vulnerabilityId: "lodash@4.17.20" });
     });
   });

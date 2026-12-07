@@ -39,7 +39,7 @@ export function logScanResults(engine: string, severities: unknown[], filePath?:
         subType: TELEMETRY_SUB_TYPE.scanTriggered,
         engine,
         totalCount: total,
-        status: "Success",
+        status: "success",
         statusResult: formatSeverityCounts(counts),
         repoUrl: getRepositoryRemoteUrl(filePath),
         // The CLI has a top-level --api-version flag; the design also lists eventAttributes.apiVersion.
@@ -54,7 +54,7 @@ export function logScanFailure(engine: string, error: unknown, filePath?: string
         type: TELEMETRY_TYPE.scan,
         subType: TELEMETRY_SUB_TYPE.scanTriggered,
         engine,
-        status: "Failure",
+        status: "failure",
         statusResult: `Scan failed. Reason: ${sanitizeTelemetryText(error)}, Error Code: N/A`,
         repoUrl: getRepositoryRemoteUrl(filePath),
         apiVersion: TELEMETRY_API_VERSION,

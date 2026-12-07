@@ -120,7 +120,7 @@ async function doFlush(context: vscode.ExtensionContext): Promise<void> {
   const delivered = await emitTelemetryAndWait({
     type: TELEMETRY_TYPE.install,
     subType: TELEMETRY_SUB_TYPE.installation,
-    status: "Success",
+    status: "success",
     statusResult: "Plugin installed successfully.",
     eventAttributes: {
       installationId: pending.installationId,

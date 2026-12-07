@@ -963,7 +963,7 @@ export class Cx implements CxPlatform {
             return false;
         }
         if (payload.eventType === TELEMETRY_TYPE.scan) {
-            if (payload.status !== "Success") {
+            if (payload.status !== "success") {
                 // The legacy format has no failed-scan event.
                 return false;
             }

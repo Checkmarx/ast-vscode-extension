@@ -1,7 +1,7 @@
 import { constants } from "../utils/common/constants";
 import { isAscaHoverData, isContainersHoverData, isIacHoverData, isSecretsHoverData } from "../utils/utils";
 import { AscaHoverData, ContainersHoverData, HoverData, IacHoverData, SecretsHoverData } from "../realtimeScanners/common/types";
-import { REMEDIATION_MODE_DEV_ASSIST, TELEMETRY_TYPE } from "../models/telemetryEvent";
+import { REMEDIATION_MODE_DEV_ASSIST, TELEMETRY_CLICK_SUB_TYPE, TELEMETRY_TYPE } from "../models/telemetryEvent";
 import { emitTelemetry, sanitizeTelemetryText } from "../services/telemetryService";
 import { getRepositoryRemoteUrl } from "../utils/gitRemote";
 
@@ -74,7 +74,7 @@ export function emitRemediationEvent(item: HoverItem, aiProvider: string | null,
     engine: getEngine(item),
     problemSeverity: getSeverity(item),
     aiProvider: aiProvider ?? "",
-    status: failed ? "Failure" : "Success",
+    status: failed ? "failure" : "success",
     statusResult: failed
       ? `Remediation failed. Reason: ${sanitizeTelemetryText(failureReason ?? "No AI assistant available")}, Error Code: N/A`
       : "Remediation completed successfully.",
@@ -86,8 +86,14 @@ export function emitRemediationEvent(item: HoverItem, aiProvider: string | null,
   });
 }
 
+const CLICK_STATUS_RESULTS: Record<string, string> = {
+  [constants.viewDetails]: "Vulnerability details opened successfully.",
+  [TELEMETRY_CLICK_SUB_TYPE.ignoreVul]: "Vulnerability ignored successfully.",
+  [constants.ignoreAll]: "All vulnerabilities of this type ignored successfully.",
+};
+
 /**
- * Click events for viewDetails (aiProvider is the assistant that handled its prompt), ignorePackage
+ * Click events for viewDetails (aiProvider is the assistant that handled its prompt), ignore
  * and ignoreAll (no aiProvider).
  */
 export function emitHoverClickEvent(subType: string, item: HoverItem, aiProvider?: string): void {
@@ -97,7 +103,8 @@ export function emitHoverClickEvent(subType: string, item: HoverItem, aiProvider
     engine: getEngine(item),
     problemSeverity: getSeverity(item),
     aiProvider,
-    status: "Success",
+    status: "success",
+    statusResult: CLICK_STATUS_RESULTS[subType],
     repoUrl: getRepositoryRemoteUrl(getFilePath(item)),
     eventAttributes: { vulnerabilityId: getVulnerabilityId(item) },
   });

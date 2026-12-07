@@ -125,7 +125,7 @@ export function emitLoginEvent(authMethod: AuthMethod, success: boolean, reason?
   emitTelemetry({
     type: TELEMETRY_TYPE.authentication,
     subType: TELEMETRY_SUB_TYPE.authentication,
-    status: success ? "Success" : "Failure",
+    status: success ? "success" : "failure",
     statusResult: success
       ? "Authentication successful."
       : `Authentication failed. Reason: ${sanitizeTelemetryText(reason ?? "unknown")}, Error Code: N/A`,
@@ -141,7 +141,7 @@ export function emitStoredLoginFailure(authMethod: AuthMethod, loginTimestamp: s
   return emitTelemetryAndWait({
     type: TELEMETRY_TYPE.authentication,
     subType: TELEMETRY_SUB_TYPE.authentication,
-    status: "Failure",
+    status: "failure",
     statusResult: "Authentication Failed.",
     eventAttributes: { authMethod, loginTimestamp },
   });

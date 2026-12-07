@@ -3,12 +3,12 @@
  * Design: https://checkmarx.atlassian.net/wiki/spaces/AID/pages/10325360800
  */
 
-export type TelemetryStatus = "Success" | "Failure";
+export type TelemetryStatus = "success" | "failure";
 
 export const TELEMETRY_TYPE = {
   install: "install",
   authentication: "authentication",
-  scan: "Scan",
+  scan: "scan",
   click: "click",
   /** Settings changes, e.g. Self-Healing turned on or off. */
   settings: "settings",
@@ -18,12 +18,12 @@ export const TELEMETRY_SUB_TYPE = {
   installation: "installation",
   authentication: "authentication",
   // Spelling from the design doc. Confirm with the Realtime Scanner API owner.
-  scanTriggered: "scantriggerd",
+  scanTriggered: "scantriggered",
 } as const;
 
 /** Click subtype for the Ignore only action. The command name stays in constants. */
 export const TELEMETRY_CLICK_SUB_TYPE = {
-  ignoreVul: "Ignore",
+  ignoreVul: "ignore",
 } as const;
 
 export const PLUGIN_TYPE_IDE = "IDE";

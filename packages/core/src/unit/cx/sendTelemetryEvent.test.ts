@@ -24,7 +24,7 @@ describe("Cx.sendTelemetryEvent", () => {
   }
 
   const scanPayload: TelemetryPayload = {
-    eventType: "Scan", subType: "scantriggerd", engine: "Asca", status: "Success",
+    eventType: "scan", subType: "scantriggered", engine: "Asca", status: "success",
     totalCount: 3, statusResult: "Critical=0, High=2, Medium=0, Low=0, Info=1",
     agent: "VS Code", agentVersion: "1.140.0", pluginType: "IDE",
   };
@@ -80,7 +80,7 @@ describe("Cx.sendTelemetryEvent", () => {
   it("sends click events in the legacy format", async () => {
     telemetryEvent.resolves({ exitCode: 1, status: "unknown flag: --event-attributes" });
     const delivered = await createCx().sendTelemetryEvent({
-      eventType: "click", subType: "fixWithAIChat", engine: "Oss", problemSeverity: "High", aiProvider: "Copilot", status: "Success",
+      eventType: "click", subType: "fixWithAIChat", engine: "Oss", problemSeverity: "High", aiProvider: "Copilot", status: "success",
     });
     expect(delivered).to.equal(true);
     expect(telemetryAIEvent.firstCall.args).to.deep.equal(["Copilot", "click", "fixWithAIChat", "Oss", "High", "", "", 0]);
@@ -89,16 +89,16 @@ describe("Cx.sendTelemetryEvent", () => {
   it("does not send install, authentication or failed-scan events in the legacy format", async () => {
     telemetryEvent.resolves({ exitCode: 1, status: "unknown flag: --agent-version" });
     const cx = createCx();
-    expect(await cx.sendTelemetryEvent({ eventType: "install", subType: "installation", status: "Success" })).to.equal(false);
-    expect(await cx.sendTelemetryEvent({ eventType: "authentication", subType: "authentication", status: "Success" })).to.equal(false);
-    expect(await cx.sendTelemetryEvent({ ...scanPayload, status: "Failure" })).to.equal(false);
+    expect(await cx.sendTelemetryEvent({ eventType: "install", subType: "installation", status: "success" })).to.equal(false);
+    expect(await cx.sendTelemetryEvent({ eventType: "authentication", subType: "authentication", status: "success" })).to.equal(false);
+    expect(await cx.sendTelemetryEvent({ ...scanPayload, status: "failure" })).to.equal(false);
     expect(telemetryAIEvent.called).to.equal(false);
   });
 
   it("sends settings events (Self-Healing) in the legacy format", async () => {
     telemetryEvent.resolves({ exitCode: 1, status: "unknown flag: --agent-version" });
     const delivered = await createCx().sendTelemetryEvent({
-      eventType: "settings", subType: "selfHealingEnabled", aiProvider: "VS Code", status: "Success",
+      eventType: "settings", subType: "selfHealingEnabled", aiProvider: "VS Code", status: "success",
     });
     expect(delivered).to.equal(true);
     expect(telemetryAIEvent.firstCall.args).to.deep.equal(["VS Code", "settings", "selfHealingEnabled", "", "", "", "", 0]);
