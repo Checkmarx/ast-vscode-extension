@@ -295,10 +295,6 @@ export const constants = {
       ? "Checkmarx Self-Healing"
       : "Checkmarx Developer Assist Self-Healing";
   },
-  getSelfHealingDontShowAgainKey: (): string => {
-    const extensionType = getExtensionType();
-    return extensionType === 'checkmarx' ? 'selfHealingPromptDismissed' : 'selfHealingPromptDismissedDevAssist';
-  },
   // The checkbox value from the last signed-in session. The checkbox itself is off while signed out.
   getSelfHealingSavedStateKey: (): string => {
     const extensionType = getExtensionType();
