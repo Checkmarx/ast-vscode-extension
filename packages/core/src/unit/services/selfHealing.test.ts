@@ -642,8 +642,13 @@ describe("Checkmarx Self-Healing", () => {
       expect(decideSelfHealingPrompt({ ...base, copilotInstalled: false, claudeInstalled: false, pluginInstalled: false })).to.equal("installAssistant");
     });
 
-    it("shows nothing when Claude Code is installed even without Copilot", () => {
+    it("shows nothing when Claude Code is installed with the plugin, even without Copilot", () => {
       expect(decideSelfHealingPrompt({ ...base, copilotInstalled: false, claudeInstalled: true })).to.equal(undefined);
+    });
+
+    it("asks to install the plugin when an assistant is installed but the plugin is not", () => {
+      expect(decideSelfHealingPrompt({ ...base, pluginInstalled: false })).to.equal("installPlugin");
+      expect(decideSelfHealingPrompt({ ...base, copilotInstalled: false, claudeInstalled: true, pluginInstalled: false })).to.equal("installPlugin");
     });
 
     it("shows nothing when everything is installed", () => {
@@ -795,6 +800,38 @@ describe("Checkmarx Self-Healing", () => {
         for (const key of ["asca", "sca", "secret", "kics", "containers"]) {
           expect(content).to.contain(`cx_${key}_scanner_enabled=false`);
         }
+      } finally {
+        context.subscriptions.forEach((d: { dispose: () => void }) => d.dispose());
+      }
+    });
+
+    it("checking the box while logged in shows one install popup, never the plugin ready message", async () => {
+      // No assistant extension installed here, so the one-per-session install prompt is the only message.
+      let checked = false;
+      sandbox.stub(mock.workspace, "getConfiguration").callsFake(() => ({
+        get: (key: string, def?: unknown) => (key === constants.activateSelfHealing ? checked : def),
+        update: (_key: string, value: boolean) => {
+          checked = value;
+          return Promise.resolve();
+        },
+      }) as any);
+      let onConfig: ((event: { affectsConfiguration: (key: string) => boolean }) => void) | undefined;
+      sandbox.stub(mock.workspace as any, "onDidChangeConfiguration").callsFake((listener: typeof onConfig) => {
+        onConfig = listener;
+        return { dispose: () => undefined };
+      });
+      const context = makeContext("token");
+      const logs: any = { info: sandbox.stub(), warn: sandbox.stub(), error: sandbox.stub() };
+      const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
+      registerSelfHealing(context, logs);
+      try {
+        await flush();
+        checked = true;
+        onConfig?.({ affectsConfiguration: (key: string) => key.endsWith(constants.activateSelfHealing) });
+        await flush();
+        expect(checked).to.equal(true);
+        expect(show.callCount).to.equal(1);
+        expect((show.firstCall.args as any[])[0]).to.equal(selfHealingMessages.installAssistant);
       } finally {
         context.subscriptions.forEach((d: { dispose: () => void }) => d.dispose());
       }

@@ -226,6 +226,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
         ["Copilot", "copilot", false],
         ["Claude", "claude", false],
         ["Codex", undefined, true],
+        ["all", undefined, false],
         ["", undefined, false],
         [undefined, undefined, false],
       ] as const) {
@@ -691,6 +692,52 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
           show.restore();
           stub.restore();
         }
+      });
+    });
+
+    describe("checking the box (checkPluginStatus = false)", () => {
+      it("shows no plugin ready/missing message even when every installed assistant has the plugin", async () => {
+        installExtensions(copilot, claude);
+        copilotPluginInstalled();
+        installClaudePlugin();
+        const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
+        await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code", false);
+        expect(show.called).to.equal(false);
+      });
+
+      it("shows no plugin ready/missing message when the plugin is missing", async () => {
+        installExtensions(copilot, claude);
+        const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
+        const execute = sandbox.stub(mock.commands, "executeCommand").resolves(undefined as any);
+        await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code", false);
+        await flush();
+        expect(show.called).to.equal(false);
+        expect(execute.called).to.equal(false);
+      });
+
+      it("shows no 'assistant not installed' message when the dropdown names one that isn't installed", async () => {
+        installExtensions(claude);
+        stubDropdown("Copilot");
+        const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
+        await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code", false);
+        expect(show.called).to.equal(false);
+      });
+
+      it("still warns and unchecks for Codex", async () => {
+        installExtensions(copilot, claude);
+        const update = sandbox.stub().resolves(undefined);
+        sandbox.stub(mock.workspace, "getConfiguration").callsFake(
+          () =>
+            ({
+              get: (key: string, def?: unknown) =>
+                key === constants.aiAssistantConfigKey ? "Codex" : key === constants.activateSelfHealing ? true : def,
+              update,
+            }) as any
+        );
+        const warn = sandbox.stub(mock.window, "showWarningMessage").resolves(undefined as any);
+        await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code", false);
+        expect(update.calledWith(constants.activateSelfHealing, false)).to.equal(true);
+        expect(warn.firstCall.args).to.deep.equal([selfHealingMessages.unsupportedAssistant]);
       });
     });
   });
