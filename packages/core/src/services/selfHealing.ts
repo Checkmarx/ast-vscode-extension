@@ -135,37 +135,6 @@ export function assistantNotInstalledMessage(assistant: SelfHealingAssistant): s
 	return `${selfHealingAssistantNames[assistant]} is not installed. Install it to use Checkmarx Self-Healing with it.`;
 }
 
-/** How long the Self-Healing messages without buttons stay on screen. */
-export const BRIEF_MESSAGE_MS = 10000;
-
-export type BriefMessageSeverity = "info" | "warning";
-type BriefMessageSink = (message: string, severity: BriefMessageSeverity) => Thenable<unknown>;
-
-/**
- * VS Code gives no timeout for a plain message, so a progress notification (which closes when its task ends)
- * carries the text for a few seconds. It cannot hold buttons: messages with buttons keep using showXMessage.
- */
-const defaultBriefMessageSink: BriefMessageSink = message =>
-	vscode.window.withProgress(
-		{ location: vscode.ProgressLocation.Notification, title: message, cancellable: false },
-		() => new Promise<void>(resolve => setTimeout(resolve, BRIEF_MESSAGE_MS))
-	);
-let briefMessageSink = defaultBriefMessageSink;
-
-/** For tests only: replaces how brief messages are shown (undefined restores the default). */
-export function setBriefMessageSinkForTests(sink?: BriefMessageSink): void {
-	briefMessageSink = sink ?? defaultBriefMessageSink;
-}
-
-/** Shows a message with no buttons that disappears after a few seconds. Never throws, never blocks the caller. */
-function showBriefMessage(message: string, severity: BriefMessageSeverity = "info"): void {
-	try {
-		void Promise.resolve(briefMessageSink(message, severity)).catch(() => undefined);
-	} catch {
-		// a message is best effort
-	}
-}
-
 let shownThisSession = false;
 // Set by a login or by turning Self-Healing ON; the Copilot config watcher only re-evaluates after that
 let promptArmed = false;
@@ -712,7 +681,7 @@ export async function onSelfHealingTurnedOn(
 ): Promise<void> {
 	try {
 		if (!isSelfHealingSupportedHost(appName)) {
-			showBriefMessage(`${selfHealingMessages.unsupportedEditor} (${appName})`);
+			void vscode.window.showInformationMessage(`${selfHealingMessages.unsupportedEditor} (${appName})`);
 			return;
 		}
 		const choice = getSelfHealingAssistantChoice();
@@ -721,7 +690,7 @@ export async function onSelfHealingTurnedOn(
 			turnOnRun++; // supersedes any in-flight plugin check
 			await setSelfHealingChecked(false);
 			syncIdeOnboardingProperties(logs ?? currentLogs);
-			showBriefMessage(selfHealingMessages.unsupportedAssistant, "warning");
+			void vscode.window.showWarningMessage(selfHealingMessages.unsupportedAssistant);
 			return;
 		}
 		// The checkbox toggle does not check the plugin, so it must not cancel an in-flight dropdown check.
@@ -760,7 +729,7 @@ export async function onSelfHealingTurnedOn(
 			return;
 		}
 		if (missing.length === 0) {
-			showBriefMessage(selfHealingMessages.pluginReady);
+			void vscode.window.showInformationMessage(selfHealingMessages.pluginReady);
 			return;
 		}
 		// With a single missing assistant the popup installs for exactly that one; with several it installs for all.
@@ -1060,12 +1029,12 @@ async function restoreSelfHealingCheckbox(context: vscode.ExtensionContext): Pro
  */
 async function showPluginInstalledMessage(baseMessage: string): Promise<void> {
 	if (isSelfHealingEnabled()) {
-		showBriefMessage(`${baseMessage} ${selfHealingMessages.selfHealingActive}`);
+		await vscode.window.showInformationMessage(`${baseMessage} ${selfHealingMessages.selfHealingActive}`);
 		return;
 	}
 	if (!isIdeOnboardingAuthenticated()) {
 		// Enabling would only bounce off the sign-in check, so say what to do instead of offering the button.
-		showBriefMessage(`${baseMessage} ${selfHealingMessages.selfHealingSignInToEnable}`);
+		await vscode.window.showInformationMessage(`${baseMessage} ${selfHealingMessages.selfHealingSignInToEnable}`);
 		return;
 	}
 	const selection = await vscode.window.showInformationMessage(
@@ -1188,7 +1157,7 @@ async function reportInstallOutcome(outcome: InstallOutcome): Promise<void> {
 			await showPluginInstalledMessage(selfHealingMessages.pluginAlreadyInstalled);
 			return;
 		case "installed":
-			showBriefMessage(claude ? selfHealingMessages.pluginInstalledClaude : selfHealingMessages.pluginInstalled);
+			void vscode.window.showInformationMessage(claude ? selfHealingMessages.pluginInstalledClaude : selfHealingMessages.pluginInstalled);
 			return;
 		case "noCli": {
 			const selection = await vscode.window.showInformationMessage(
@@ -1311,7 +1280,7 @@ export async function onSelfHealingLogout(logs?: Logs, context?: vscode.Extensio
 	promptArmed = false;
 	syncIdeOnboardingProperties(logs ?? currentLogs);
 	if (wasEnabled) {
-		showBriefMessage(selfHealingMessages.selfHealingTurnedOffOnLogout);
+		void vscode.window.showInformationMessage(selfHealingMessages.selfHealingTurnedOffOnLogout);
 	}
 	const stored = context ?? selfHealingContext;
 	if (stored) {
@@ -1368,7 +1337,7 @@ export function registerSelfHealing(context: vscode.ExtensionContext, logs: Logs
 		// file write, listeners, watchers, install messages or telemetry.
 		context.subscriptions.push(
 			vscode.commands.registerCommand(commands.installCxDevAssistPlugin, () =>
-				showBriefMessage(selfHealingMessages.vsCodeOnly)
+				vscode.window.showInformationMessage(selfHealingMessages.vsCodeOnly)
 			)
 		);
 		return;
@@ -1406,7 +1375,7 @@ async function onSelfHealingCheckboxChanged(context: vscode.ExtensionContext, lo
 		if (!await hasStoredSignIn(context, logs)) {
 			if (enabled) {
 				await setSelfHealingChecked(false);
-				showBriefMessage(selfHealingMessages.signInRequired);
+				void vscode.window.showInformationMessage(selfHealingMessages.signInRequired);
 			}
 			return;
 		}
