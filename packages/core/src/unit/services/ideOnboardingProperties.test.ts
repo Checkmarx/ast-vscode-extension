@@ -12,7 +12,7 @@ import {
   getIdeOnboardingConfigKeys,
   IdeOnboardingValues,
   setIdeOnboardingAuthenticated,
-  readSeverityThresholdFromFile,
+  toIdeSeverityThreshold,
   writeIdeOnboardingProperties,
 } from "../../services/ideOnboardingProperties";
 import { setExtensionConfig, resetExtensionConfig } from "../../config/extensionConfig";
@@ -150,7 +150,7 @@ describe("IDE onboarding properties writer", () => {
       secretEnabled: false,
       kicsEnabled: true,
       containersEnabled: false,
-      severityThreshold: "low",
+      severityThreshold: "high",
     });
   });
 
@@ -171,7 +171,7 @@ describe("IDE onboarding properties writer", () => {
       secretEnabled: false,
       kicsEnabled: false,
       containersEnabled: false,
-      severityThreshold: "low",
+      severityThreshold: "high",
     });
   });
 
@@ -186,7 +186,8 @@ describe("IDE onboarding properties writer", () => {
     });
     const keys = getIdeOnboardingConfigKeys();
     expect(keys[0]).to.equal("Checkmarx Developer Assist Self-Healing.Enable Self-Healing");
-    expect(keys).to.have.length(6);
+    expect(keys).to.have.length(7);
+    expect(keys[6]).to.equal("Checkmarx.Severity Threshold");
   });
 });
 
@@ -219,20 +220,18 @@ describe("cx_severity_threshold in the IDE file", () => {
     expect(thresholdLine()).to.equal("cx_severity_threshold=low");
   });
 
-  it("keeps a valid threshold the user set by hand, on every sync", () => {
+  it("overwrites a threshold edited by hand with the UI value, on every sync", () => {
     writeIdeOnboardingProperties(values, { homeDir });
-    setThreshold("cx_severity_threshold=low", "cx_severity_threshold=high");
-    expect(writeIdeOnboardingProperties({ ...values, selfHealingEnabled: false }, { homeDir })).to.equal("written");
-    expect(thresholdLine()).to.equal("cx_severity_threshold=high");
-    expect(writeIdeOnboardingProperties(values, { homeDir })).to.equal("written");
-    expect(thresholdLine()).to.equal("cx_severity_threshold=high");
+    setThreshold("cx_severity_threshold=low", "cx_severity_threshold=critical");
+    expect(writeIdeOnboardingProperties({ ...values, severityThreshold: "medium" }, { homeDir })).to.equal("written");
+    expect(thresholdLine()).to.equal("cx_severity_threshold=medium");
   });
 
-  it("reports unchanged when only the timestamp would change and the threshold is kept", () => {
+  it("writes the new UI value when the threshold changes and reports unchanged otherwise", () => {
     writeIdeOnboardingProperties(values, { homeDir });
-    setThreshold("cx_severity_threshold=low", "cx_severity_threshold=medium");
-    expect(writeIdeOnboardingProperties(values, { homeDir })).to.equal("unchanged");
-    expect(thresholdLine()).to.equal("cx_severity_threshold=medium");
+    expect(writeIdeOnboardingProperties({ ...values, severityThreshold: "critical" }, { homeDir })).to.equal("written");
+    expect(thresholdLine()).to.equal("cx_severity_threshold=critical");
+    expect(writeIdeOnboardingProperties({ ...values, severityThreshold: "critical" }, { homeDir })).to.equal("unchanged");
   });
 
   it("falls back to low when the value in the file is invalid", () => {
@@ -242,10 +241,44 @@ describe("cx_severity_threshold in the IDE file", () => {
     expect(thresholdLine()).to.equal("cx_severity_threshold=low");
   });
 
-  it("reads the last valid value, ignoring case, comments and a BOM", () => {
-    expect(readSeverityThresholdFromFile("# cx_severity_threshold=critical\ncx_severity_threshold=High\n")).to.equal("high");
-    expect(readSeverityThresholdFromFile("cx_severity_threshold=medium\ncx_severity_threshold=\n")).to.equal(undefined);
-    expect(readSeverityThresholdFromFile("\uFEFFcx_severity_threshold=critical\r\n")).to.equal("critical");
-    expect(readSeverityThresholdFromFile("cx_schema_version=1\n")).to.equal(undefined);
+});
+
+describe("cx_severity_threshold from the UI setting", () => {
+  let sandbox: sinon.SinonSandbox;
+
+  beforeEach(() => {
+    sandbox = sinon.createSandbox();
+    setExtensionConfig({
+      extensionId: "ast-results",
+      commandPrefix: "ast-results",
+      viewContainerPrefix: "ast",
+      displayName: "Checkmarx",
+      extensionType: "checkmarx",
+    });
+    setIdeOnboardingAuthenticated(true);
+  });
+
+  afterEach(() => {
+    sandbox.restore();
+    setIdeOnboardingAuthenticated(false);
+    resetExtensionConfig();
+  });
+
+  it("maps the UI severity threshold to the file value", () => {
+    expect(toIdeSeverityThreshold("Critical")).to.equal("critical");
+    expect(toIdeSeverityThreshold("High")).to.equal("high");
+    expect(toIdeSeverityThreshold("Medium")).to.equal("medium");
+    expect(toIdeSeverityThreshold("Low")).to.equal("low");
+    expect(toIdeSeverityThreshold("Informational")).to.equal("low");
+    expect(toIdeSeverityThreshold(undefined)).to.equal("low");
+  });
+
+  it("takes cx_severity_threshold from the UI setting, also while logged out", () => {
+    sandbox.stub(mock.workspace, "getConfiguration").callsFake((section: string) => ({
+      get: (key: string) => (section === "Checkmarx" && key === "Severity Threshold" ? "Critical" : undefined),
+    }) as any);
+    expect(getIdeOnboardingValues().severityThreshold).to.equal("critical");
+    setIdeOnboardingAuthenticated(false);
+    expect(getIdeOnboardingValues().severityThreshold).to.equal("critical");
   });
 });

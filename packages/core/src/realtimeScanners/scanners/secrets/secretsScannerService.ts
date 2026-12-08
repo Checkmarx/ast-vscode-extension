@@ -12,6 +12,7 @@ import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/di
 import { cx } from "../../../cx";
 import { logScanResults } from "../common";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { getSeverityThreshold, isVisibleForThreshold } from "../../../utils/severityThreshold";
 
 export class SecretsScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -105,14 +106,17 @@ export class SecretsScannerService extends BaseScannerService {
 			}
 			const ignoredPackagesFile = ignoreManager.getIgnoredPackagesTempFile();
 
-			const scanResults = await cx.secretsScanResults(tempFilePath, ignoredPackagesFile || "");
+			const scanResults = await cx.secretsScanResults(tempFilePath, ignoredPackagesFile || "", getSeverityThreshold());
 
-			let fullScanResults: CxSecretsResult[] = scanResults;
+			// The CLI returns only the findings at or above the severity threshold; the ignore list is maintained
+			// against an unfiltered scan so entries below the threshold are never removed
+			let unfilteredScanResults: CxSecretsResult[] = scanResults;
 			if (ignoreManager.getIgnoredPackagesCount() > 0) {
-				fullScanResults = await cx.secretsScanResults(tempFilePath, "");
+				unfilteredScanResults = await cx.secretsScanResults(tempFilePath, "");
 			}
+			const fullScanResults = unfilteredScanResults;
 
-			ignoreManager.removeMissingSecrets(fullScanResults, filePath);
+			ignoreManager.removeMissingSecrets(unfilteredScanResults, filePath);
 
 			this.updateProblems<CxSecretsResult[]>(scanResults, document.uri);
 
@@ -133,6 +137,8 @@ export class SecretsScannerService extends BaseScannerService {
 			logScanResults("secrets", fullScanResults);
 
 			Object.entries(ignoredData).forEach(([, entry]) => {
+        // Hide the ignored gutter for entries below the current severity threshold; the entry stays in the ignore file
+        if (!isVisibleForThreshold(entry.severity, getSeverityThreshold())) { return; }
 				if (entry.type !== constants.secretsScannerEngineName) { return; }
 				const fileEntry = this.findActiveFileEntry(entry, relativePath);
 				if (!fileEntry) { return; }
@@ -317,6 +323,15 @@ export class SecretsScannerService extends BaseScannerService {
 		Object.values(this.decorationsMap).forEach(map => map.delete(filePath));
 	}
 
+
+	/** Clears all results and decorations for this scanner; only used when the severity threshold changes. */
+	public clearAllScanState(): void {
+	  this.diagnosticCollection.clear();
+	  this.diagnosticsMap.clear();
+	  this.secretsHoverData.clear();
+	  Object.values(this.decorationsMap).forEach(map => map.clear());
+	  vscode.window.visibleTextEditors.forEach(editor => this.applyDecorations(editor.document.uri));
+	}
 
 	public async clearProblems(): Promise<void> {
 		await super.clearProblems();

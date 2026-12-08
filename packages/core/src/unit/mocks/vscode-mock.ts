@@ -172,6 +172,7 @@ const mock = {
         tabGroups: { all: [] },
         onDidChangeActiveTextEditor: () => ({ dispose: () => { } }),
         onDidChangeTextEditorSelection: () => ({ dispose: () => { } }),
+        onDidChangeActiveColorTheme: () => ({ dispose: () => { } }),
     },
 
     commands: {

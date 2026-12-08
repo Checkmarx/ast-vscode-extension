@@ -191,7 +191,14 @@ export class OssScannerCommand extends BaseScannerCommand {
     return `${severityDisplayItems.join("")}\n\n\n`;
   }
 
-  private async scanAllManifestFilesInWorkspace() {
+  /** Scans one manifest file; used by the threshold rescan so manifests can be queued individually. */
+  public async scanManifestFile(uri: vscode.Uri): Promise<void> {
+    const fileContent = await vscode.workspace.fs.readFile(uri);
+    const text = new util.TextDecoder().decode(fileContent);
+    const fakeDocument = { uri, getText: () => text } as vscode.TextDocument;
+    await this.scannerService.scan(fakeDocument, this.logs);
+  }
+  public async scanAllManifestFilesInWorkspace() {
     for (const pattern of constants.supportedManifestFilePatterns) {
       const uris = await vscode.workspace.findFiles(pattern);
       for (const uri of uris) {
