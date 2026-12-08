@@ -5,7 +5,6 @@ import { expect } from "chai";
 import * as sinon from "sinon";
 import * as path from "path";
 import {
-  setBriefMessageSinkForTests,
   assistantNotInstalledMessage,
   describeInstallLocations,
   findClaudeCli,
@@ -85,11 +84,6 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
-    // Brief messages are shown through a progress notification in VS Code; here they are forwarded so the
-    // existing assertions on showInformationMessage / showWarningMessage keep seeing them.
-    setBriefMessageSinkForTests((message, severity) =>
-      severity === "warning" ? mock.window.showWarningMessage(message) : mock.window.showInformationMessage(message)
-    );
     homeDir = fs.mkdtempSync(path.join(osAny.tmpdir(), "cx-self-heal-claude-"));
     originalHomedir = osAny.homedir;
     osAny.homedir = () => homeDir;
@@ -109,7 +103,6 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
 
   afterEach(() => {
     sandbox.restore();
-    setBriefMessageSinkForTests();
     setCopilotCliDeps();
     setClaudeCliDeps();
     osAny.homedir = originalHomedir;
