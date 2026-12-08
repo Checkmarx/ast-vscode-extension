@@ -5,6 +5,8 @@ import { expect } from "chai";
 import * as sinon from "sinon";
 import * as path from "path";
 import {
+  BRIEF_MESSAGE_MS,
+  setBriefMessageSinkForTests,
   decideSelfHealingPrompt,
   getCopilotConfigPath,
   getPluginDetectionWatchPaths,
@@ -91,6 +93,11 @@ describe("Checkmarx Self-Healing", () => {
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
+    // Brief messages are shown through a progress notification in VS Code; here they are forwarded so the
+    // existing assertions on showInformationMessage / showWarningMessage keep seeing them.
+    setBriefMessageSinkForTests((message, severity) =>
+      severity === "warning" ? mock.window.showWarningMessage(message) : mock.window.showInformationMessage(message)
+    );
     homeDir = fs.mkdtempSync(path.join(osAny.tmpdir(), "cx-self-heal-"));
     originalHomedir = osAny.homedir;
     osAny.homedir = () => homeDir;
@@ -110,6 +117,7 @@ describe("Checkmarx Self-Healing", () => {
 
   afterEach(() => {
     sandbox.restore();
+    setBriefMessageSinkForTests();
     setCopilotCliDeps();
     setClaudeCliDeps();
     osAny.homedir = originalHomedir;
@@ -633,7 +641,6 @@ describe("Checkmarx Self-Healing", () => {
       selfHealingEnabled: true,
       copilotInstalled: true,
       pluginInstalled: true,
-      dismissed: false,
       shownThisSession: false,
     };
 
@@ -655,10 +662,9 @@ describe("Checkmarx Self-Healing", () => {
       expect(decideSelfHealingPrompt(base)).to.equal(undefined);
     });
 
-    it("shows nothing when Self-Healing is off, dismissed or already shown", () => {
+    it("shows nothing when Self-Healing is off or the popup was already shown", () => {
       const missing = { ...base, copilotInstalled: false };
       expect(decideSelfHealingPrompt({ ...missing, selfHealingEnabled: false })).to.equal(undefined);
-      expect(decideSelfHealingPrompt({ ...missing, dismissed: true })).to.equal(undefined);
       expect(decideSelfHealingPrompt({ ...missing, shownThisSession: true })).to.equal(undefined);
     });
   });
@@ -695,22 +701,7 @@ describe("Checkmarx Self-Healing", () => {
         selfHealingMessages.installAssistant,
         selfHealingMessages.installCopilotButton,
         selfHealingMessages.installClaudeButton,
-        selfHealingMessages.dontShowAgainButton,
       ]);
-    });
-
-    it("stores Don't show again per extension and then stays silent", async () => {
-      sandbox.stub(mock.workspace, "getConfiguration").callsFake(() => ({
-        get: (key: string, def?: unknown) => (key === "Enable Self-Healing" ? true : def),
-      }) as any);
-      sandbox.stub(mock.window, "showInformationMessage").resolves(selfHealingMessages.dontShowAgainButton as any);
-      await maybeShowSelfHealingPrompt(context);
-      await new Promise(resolve => setImmediate(resolve));
-      expect(globalState[constants.getSelfHealingDontShowAgainKey()]).to.equal(true);
-      expect(constants.getSelfHealingDontShowAgainKey()).to.equal("selfHealingPromptDismissedDevAssist");
-
-      resetSelfHealingSessionState();
-      expect(await maybeShowSelfHealingPrompt(context)).to.equal(undefined);
     });
 
     it("stays silent when Self-Healing is off", async () => {
@@ -1011,5 +1002,25 @@ describe("Checkmarx Self-Healing", () => {
         context.subscriptions.forEach((d: { dispose: () => void }) => d.dispose());
       }
     });
+  });
+});
+
+describe("brief Self-Healing messages", () => {
+  it("are shown as a notification that closes by itself after a few seconds", async () => {
+    const sandbox = sinon.createSandbox();
+    const clock = sandbox.useFakeTimers();
+    try {
+      const withProgress = sandbox.stub(mock.window, "withProgress").callsFake(((options: any, task: any) => task()) as any);
+      expect(BRIEF_MESSAGE_MS).to.be.within(3000, 10000);
+      // a message with no buttons: the unsupported-editor notice
+      await onSelfHealingTurnedOn({ subscriptions: [], globalState: { get: () => undefined, update: () => Promise.resolve() } } as any, undefined, "Cursor");
+      expect(withProgress.calledOnce).to.equal(true);
+      const options = withProgress.firstCall.args[0] as any;
+      expect(options.title).to.include(selfHealingMessages.unsupportedEditor);
+      expect(options.cancellable).to.equal(false);
+      await clock.tickAsync(BRIEF_MESSAGE_MS);
+    } finally {
+      sandbox.restore();
+    }
   });
 });
