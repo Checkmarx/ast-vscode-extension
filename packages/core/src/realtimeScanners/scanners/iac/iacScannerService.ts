@@ -15,6 +15,7 @@ import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/di
 import { IgnoreFileManager } from "../../common/ignoreFileManager";
 import { logScanResults } from "../common";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { getSeverityThreshold, isVisibleForThreshold } from "../../../utils/severityThreshold";
 
 export class IacScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -144,16 +145,19 @@ export class IacScannerService extends BaseScannerService {
 				? ignoreManager.getIgnoredPackagesTempFile()
 				: undefined;
 
-			const scanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), ignoredPackagesFile || "");
+			const scanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), ignoredPackagesFile || "", getSeverityThreshold());
 
-			let fullScanResults = scanResults;
+			// The CLI returns only the findings at or above the severity threshold; the ignore list is maintained
+			// against an unfiltered scan so entries below the threshold are never removed
+			let unfilteredScanResults = scanResults;
 			if (ignoreManager.getIgnoredPackagesCount() > 0) {
-				fullScanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), "");
+				unfilteredScanResults = await cx.iacScanResults(tempFilePath, this.getContainersManagementTool(), "");
 			}
+			const fullScanResults = unfilteredScanResults;
 
 			logScanResults("iac", fullScanResults);
 
-			ignoreManager.removeMissingIac(fullScanResults, filePath);
+			ignoreManager.removeMissingIac(unfilteredScanResults, filePath);
 
 			this.updateProblems(scanResults, document.uri);
 
@@ -182,6 +186,8 @@ export class IacScannerService extends BaseScannerService {
 			});
 
 			Object.entries(ignoredData).forEach(([, entry]) => {
+        // Hide the ignored gutter for entries below the current severity threshold; the entry stays in the ignore file
+        if (!isVisibleForThreshold(entry.severity, getSeverityThreshold())) { return; }
 				if (entry.type !== constants.iacRealtimeScannerEngineName) { return; }
 				const fileEntry = this.findActiveFileEntry(entry, relativePath);
 				if (!fileEntry) { return; }
@@ -410,6 +416,15 @@ export class IacScannerService extends BaseScannerService {
 		this.diagnosticsMap.delete(filePath);
 		this.iacHoverData.clear();
 		Object.values(this.decorationsMap).forEach(map => map.delete(filePath));
+	}
+
+	/** Clears all results and decorations for this scanner; only used when the severity threshold changes. */
+	public clearAllScanState(): void {
+	  this.diagnosticCollection.clear();
+	  this.diagnosticsMap.clear();
+	  this.iacHoverData.clear();
+	  Object.values(this.decorationsMap).forEach(map => map.clear());
+	  vscode.window.visibleTextEditors.forEach(editor => this.applyDecorations(editor.document.uri));
 	}
 
 	public async clearProblems(): Promise<void> {

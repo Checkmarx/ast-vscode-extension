@@ -3,6 +3,7 @@
  * [CHECKMARX-ONE] Cloud-based scanning features
  */
 
+import { SEVERITY_THRESHOLD_SETTING } from "../utils/severityThreshold";
 import * as vscode from 'vscode';
 import { AstResultsProvider } from '../views/resultsView/astResultsProvider';
 import { AstResultsPromoProvider } from '../views/resultsView/astResultsPromoProvider';
@@ -392,6 +393,14 @@ async function setupRealtimeScanners(context: vscode.ExtensionContext, logs: Log
     await scannerRegistry.activateAllScanners();
 
     const configListener = configManager.registerConfigChangeListener((section) => {
+        if (section(SEVERITY_THRESHOLD_SETTING)) {
+            scannerRegistry.rescanOpenDocuments().catch((error) => {
+                logs.warn("Failed to rescan after the severity threshold changed.");
+                console.error(error);
+            });
+            return;
+        }
+
         const ossEffected = section(`${constants.getOssRealtimeScanner()}.${constants.activateOssRealtimeScanner}`);
         if (ossEffected) {
             scannerRegistry.getScanner(constants.ossRealtimeScannerEngineName)?.register();
@@ -481,12 +490,21 @@ function setupIgnoredStatusBar(
     ignoredStatusBarItem: vscode.StatusBarItem,
     cxOneAssistProvider: CxOneAssistProvider,
 ) {
+    // Keep the footer count in step with the severity threshold (the Ignored view filters by it too)
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeConfiguration((event) => {
+            if (event.affectsConfiguration(SEVERITY_THRESHOLD_SETTING)) {
+                void updateIgnoredStatusBar();
+            }
+        })
+    );
+
     async function updateIgnoredStatusBar() {
         if (
             (await cx.isValidConfiguration()) &&
             ((await cx.isCxOneAssistEnabled(logs)) || (await cx.isStandaloneEnabled(logs)))
         ) {
-            const count = ignoreFileManager.getIgnoredPackagesCount();
+            const count = ignoreFileManager.getVisibleIgnoredPackagesCount();
             const hasIgnoreFile = ignoreFileManager.hasIgnoreFile();
             if (hasIgnoreFile) {
                 ignoredStatusBarItem.text = `$(circle-slash) ${count}`;

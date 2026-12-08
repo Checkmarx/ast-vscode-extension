@@ -12,6 +12,7 @@ import { IacScannerService } from '../scanners/iac/iacScannerService';
 import { AscaScannerService } from '../scanners/asca/ascaScannerService';
 import { ContainersScannerService } from '../scanners/containers/containersScannerService';
 import { getExtensionType } from '../../config/extensionConfig';
+import { getSeverityThreshold, isVisibleForThreshold } from '../../utils/severityThreshold';
 export interface IgnoreEntry {
 	files: Array<{
 		path: string;
@@ -373,6 +374,17 @@ export class IgnoreFileManager {
 			return 0;
 		}
 		return Object.keys(this.ignoreData).length;
+	}
+
+	/** Ignored entries shown in the view for the current severity threshold (footer count). */
+	public getVisibleIgnoredPackagesCount(): number {
+		if (!fs.existsSync(this.getIgnoreFilePath())) {
+			return 0;
+		}
+		const severityThreshold = getSeverityThreshold();
+		return Object.values(this.ignoreData)
+			.filter(entry => isVisibleForThreshold(entry.severity, severityThreshold))
+			.length;
 	}
 
 	public hasIgnoreFile(): boolean {
