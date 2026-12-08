@@ -26,7 +26,8 @@ import {
  * extension share that folder).
  */
 
-export type SelfHealingPrompt = "installAssistant" | undefined;
+/** "installAssistant": no assistant extension at all. "installPlugin": an assistant is installed but the plugin is missing for the one that counts. */
+export type SelfHealingPrompt = "installAssistant" | "installPlugin" | undefined;
 
 /** The AI assistants whose cx-devassist plugin Self-Healing drives in VS Code. */
 export type SelfHealingAssistant = "copilot" | "claude";
@@ -87,7 +88,8 @@ export function getSelfHealingAssistantChoice(): { assistant?: SelfHealingAssist
 		if (target === "copilot" || target === "claude") {
 			return { assistant: target, unsupported: false };
 		}
-		return { unsupported: typeof value === "string" && value.trim() !== "" };
+		// "all" is an install target, not an assistant: it names no choice, so it is not "unsupported" either.
+		return { unsupported: typeof value === "string" && value.trim() !== "" && target !== "all" };
 	} catch {
 		return { unsupported: false };
 	}
@@ -148,6 +150,9 @@ export function decideSelfHealingPrompt(state: SelfHealingPromptState): SelfHeal
 	}
 	if (!state.copilotInstalled && !state.claudeInstalled) {
 		return "installAssistant";
+	}
+	if (!state.pluginInstalled) {
+		return "installPlugin";
 	}
 	return undefined;
 }
@@ -597,9 +602,11 @@ export async function getSelfHealingPromptState(context: vscode.ExtensionContext
 	const copilotInstalled = isCopilotInstalled();
 	const claudeInstalled = isClaudeInstalled();
 	const userDataDir = getVsCodeUserDataDir(context);
+	// When the "AI Assistant" dropdown names an assistant, only that one's plugin counts.
+	const preferred = getPreferredSelfHealingAssistant();
 	const pluginInstalled =
-		(copilotInstalled && (await isCxDevAssistPluginAvailable({ userDataDir }, "copilot"))) ||
-		(claudeInstalled && (await isCxDevAssistPluginAvailable({ userDataDir }, "claude")));
+		(copilotInstalled && (!preferred || preferred === "copilot") && (await isCxDevAssistPluginAvailable({ userDataDir }, "copilot"))) ||
+		(claudeInstalled && (!preferred || preferred === "claude") && (await isCxDevAssistPluginAvailable({ userDataDir }, "claude")));
 	return {
 		selfHealingEnabled: isSelfHealingEnabled(),
 		copilotInstalled,
@@ -618,6 +625,12 @@ export async function maybeShowSelfHealingPrompt(context: vscode.ExtensionContex
 			return undefined;
 		}
 		shownThisSession = true;
+		if (prompt === "installPlugin") {
+			// Same popup as the "AI Assistant" dropdown change: names the assistants missing the plugin, or the
+			// selected one when it is not installed, with the install and documentation buttons.
+			void onSelfHealingTurnedOn(context, currentLogs);
+			return prompt;
+		}
 		void vscode.window
 			.showInformationMessage(
 				selfHealingMessages.installAssistant,
@@ -646,29 +659,45 @@ export async function maybeShowSelfHealingPrompt(context: vscode.ExtensionContex
 }
 
 /**
- * Called when the user turns Self-Healing ON. Other editors (Cursor, Windsurf, ...) are told it is not supported.
- * In VS Code every installed assistant (GitHub Copilot, Claude Code) is checked for the cx-devassist plugin:
- * all have it shows the ready message, any missing shows a popup naming them with install and documentation
- * buttons. With no assistant extension detected, any plugin install counts. Never throws.
+ * Called when the user turns Self-Healing ON, and when the "AI Assistant" dropdown changes while it is
+ * already on. Other editors (Cursor, Windsurf, ...) are told it is not supported. Codex has no
+ * Self-Healing plugin: the checkbox is turned off again and the user is told to switch assistants, on
+ * both the checkbox toggle and a dropdown change, regardless of `checkPluginStatus`.
+ *
+ * With `checkPluginStatus` (dropdown changes only; the checkbox toggle passes false — see
+ * onSelfHealingCheckboxChanged): every installed assistant (GitHub Copilot, Claude Code) is checked for
+ * the cx-devassist plugin — all have it shows the ready message, any missing shows a popup naming them
+ * with install and documentation buttons, and with no assistant extension detected, any plugin install
+ * counts. Never throws.
  */
 let turnOnRun = 0;
 
-export async function onSelfHealingTurnedOn(context: vscode.ExtensionContext, logs?: Logs, appName: string = vscode.env?.appName ?? ""): Promise<void> {
+export async function onSelfHealingTurnedOn(
+	context: vscode.ExtensionContext,
+	logs?: Logs,
+	appName: string = vscode.env?.appName ?? "",
+	checkPluginStatus = true
+): Promise<void> {
 	try {
 		if (!isSelfHealingSupportedHost(appName)) {
 			void vscode.window.showInformationMessage(`${selfHealingMessages.unsupportedEditor} (${appName})`);
 			return;
 		}
-		const run = ++turnOnRun;
-		const userDataDir = getVsCodeUserDataDir(context);
 		const choice = getSelfHealingAssistantChoice();
 		// Codex has no Self-Healing plugin: turn the checkbox off and ask the user to switch the assistant.
 		if (choice.unsupported) {
+			turnOnRun++; // supersedes any in-flight plugin check
 			await setSelfHealingChecked(false);
 			syncIdeOnboardingProperties(logs ?? currentLogs);
 			void vscode.window.showWarningMessage(selfHealingMessages.unsupportedAssistant);
 			return;
 		}
+		// The checkbox toggle does not check the plugin, so it must not cancel an in-flight dropdown check.
+		if (!checkPluginStatus) {
+			return;
+		}
+		const run = ++turnOnRun;
+		const userDataDir = getVsCodeUserDataDir(context);
 		const supportedInstalled = getInstalledSelfHealingAssistants();
 		// The "AI Assistant" dropdown names an assistant that is not installed: say so instead of checking another one.
 		if (choice.assistant && !supportedInstalled.includes(choice.assistant)) {
@@ -1323,7 +1352,9 @@ async function hasStoredSignIn(context: vscode.ExtensionContext, logs: Logs): Pr
 
 /**
  * Click on Enable Self-Healing. Signed out: the box is turned off again and the user is asked to sign in.
- * Signed in: the properties file follows the checkbox.
+ * Signed in: the properties file follows the checkbox, and onSelfHealingTurnedOn only catches an
+ * unsupported assistant (Codex) — it shows no plugin ready/missing message here; those belong to the "AI
+ * Assistant" dropdown changing while Self-Healing is already on (see registerSelfHealingListeners).
  */
 async function onSelfHealingCheckboxChanged(context: vscode.ExtensionContext, logs: Logs): Promise<void> {
 	try {
@@ -1338,8 +1369,14 @@ async function onSelfHealingCheckboxChanged(context: vscode.ExtensionContext, lo
 		syncIdeOnboardingProperties(logs);
 		sendSelfHealingTelemetry(enabled);
 		if (enabled) {
-			promptArmed = true;
-			void onSelfHealingTurnedOn(context, logs);
+			// Checking the box first catches an unsupported assistant (Codex), without the plugin ready message.
+			await onSelfHealingTurnedOn(context, logs, undefined, false);
+			// Codex turns the box off again: do not arm (or show) the install prompt for a disabled feature.
+			promptArmed = isSelfHealingEnabled();
+			if (promptArmed) {
+				// At most one install popup per session: no assistant installed, or the plugin missing for the selected one.
+				void maybeShowSelfHealingPrompt(context);
+			}
 		}
 	} catch (error) {
 		logs.warn(`Could not apply the Self-Healing checkbox: ${error instanceof Error ? error.message : String(error)}`);
