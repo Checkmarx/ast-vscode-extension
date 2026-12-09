@@ -1340,6 +1340,24 @@ export function registerSelfHealing(context: vscode.ExtensionContext, logs: Logs
 				vscode.window.showInformationMessage(selfHealingMessages.vsCodeOnly)
 			)
 		);
+		// Only tell the user, and untick the box so it does not look active; nothing is written to the properties file.
+		if (typeof vscode.workspace.onDidChangeConfiguration === "function") {
+			context.subscriptions.push(
+				vscode.workspace.onDidChangeConfiguration(event => {
+					if (!event.affectsConfiguration(getIdeOnboardingConfigKeys()[0]) || ignoreSelfHealingSettingChange > 0 || !isSelfHealingEnabled()) {
+						return;
+					}
+					void (async () => {
+						try {
+							await setSelfHealingChecked(false);
+						} catch (error) {
+							logs.warn(`Could not clear the Self-Healing checkbox: ${error instanceof Error ? error.message : String(error)}`);
+						}
+						void vscode.window.showInformationMessage(`${selfHealingMessages.unsupportedEditor} (${vscode.env?.appName ?? ""})`);
+					})();
+				})
+			);
+		}
 		return;
 	}
 	try {
@@ -1366,8 +1384,9 @@ async function hasStoredSignIn(context: vscode.ExtensionContext, logs: Logs): Pr
 /**
  * Click on Enable Self-Healing. Signed out: the box is turned off again and the user is asked to sign in.
  * Signed in: the properties file follows the checkbox, and onSelfHealingTurnedOn only catches an
- * unsupported assistant (Codex) — it shows no plugin ready/missing message here; those belong to the "AI
- * Assistant" dropdown changing while Self-Healing is already on (see registerSelfHealingListeners).
+ * unsupported assistant (Codex). The install popup comes from maybeShowSelfHealingPrompt, and when nothing is
+ * missing the "you're all set" message is shown. The "AI Assistant" dropdown changing while Self-Healing is
+ * already on re-checks the plugin separately (see registerSelfHealingListeners).
  */
 async function onSelfHealingCheckboxChanged(context: vscode.ExtensionContext, logs: Logs): Promise<void> {
 	try {
@@ -1389,7 +1408,11 @@ async function onSelfHealingCheckboxChanged(context: vscode.ExtensionContext, lo
 			if (promptArmed) {
 				// At most one install popup per session: no assistant installed, or the plugin missing for the selected one.
 				shownThisSession = false; // every tick of the box shows the install popup again
-				void maybeShowSelfHealingPrompt(context);
+				// An install popup means something is missing; no popup means every check passed: say Self-Healing is ready.
+				const prompt = await maybeShowSelfHealingPrompt(context);
+				if (!prompt && isSelfHealingEnabled()) {
+					void vscode.window.showInformationMessage(selfHealingMessages.pluginReady);
+				}
 			}
 		}
 	} catch (error) {
