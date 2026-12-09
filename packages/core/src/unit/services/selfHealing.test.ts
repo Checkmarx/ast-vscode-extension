@@ -728,7 +728,8 @@ describe("Checkmarx Self-Healing", () => {
         registerSelfHealing(context, logs);
         await onSelfHealingPostAuth(context, logs);
         expect(fs.existsSync(path.join(homeDir, ".checkmarx", "cx-onboarding-ide.properties"))).to.equal(false);
-        expect(context.subscriptions.length).to.equal(1);
+        // the install command, plus a listener that only explains the editor is unsupported
+        expect(context.subscriptions.length).to.equal(2);
         const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
         await getRegisteredCommandCallback("cx-dev-assist.installCxDevAssistPlugin")();
         expect((show.firstCall.args as any[])[0]).to.equal(selfHealingMessages.vsCodeOnly);
