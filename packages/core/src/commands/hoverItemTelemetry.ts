@@ -74,6 +74,7 @@ export function emitRemediationEvent(item: HoverItem, aiProvider: string | null,
     engine: getEngine(item),
     problemSeverity: getSeverity(item),
     aiProvider: aiProvider ?? "",
+    totalCount: 1,
     status: failed ? "failure" : "success",
     statusResult: failed
       ? `Remediation failed. Reason: ${sanitizeTelemetryText(failureReason ?? "No AI assistant available")}, Error Code: N/A`
@@ -96,13 +97,14 @@ const CLICK_STATUS_RESULTS: Record<string, string> = {
  * Click events for viewDetails (aiProvider is the assistant that handled its prompt), ignore
  * and ignoreAll (no aiProvider).
  */
-export function emitHoverClickEvent(subType: string, item: HoverItem, aiProvider?: string): void {
+export function emitHoverClickEvent(subType: string, item: HoverItem, aiProvider?: string, totalCount?: number): void {
   emitTelemetry({
     type: TELEMETRY_TYPE.click,
     subType,
     engine: getEngine(item),
     problemSeverity: getSeverity(item),
     aiProvider,
+    totalCount,
     status: "success",
     statusResult: CLICK_STATUS_RESULTS[subType],
     repoUrl: getRepositoryRemoteUrl(getFilePath(item)),

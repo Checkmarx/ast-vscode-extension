@@ -472,8 +472,8 @@ export class CopilotChatCommand {
         return { filePath: item.filePath, line };
     }
 
-    private logUserEvent(EventType: string, subType: string, item: HoverData | SecretsHoverData | AscaHoverData | ContainersHoverData | IacHoverData): void {
-        emitHoverClickEvent(subType, item);
+    private logUserEvent(EventType: string, subType: string, item: HoverData | SecretsHoverData | AscaHoverData | ContainersHoverData | IacHoverData, totalCount?: number): void {
+        emitHoverClickEvent(subType, item, "", totalCount);
     }
 
 
@@ -537,14 +537,14 @@ export class CopilotChatCommand {
                     this.logs.error(`Error opening Chat: ${error}`);
                     vscode.window.showErrorMessage(`Failed to open Chat: ${error}`);
                 } finally {
-                    emitHoverClickEvent(constants.viewDetails, item, aiProvider ?? "");
+                    emitHoverClickEvent(constants.viewDetails, item, aiProvider ?? "", 1);
                 }
             })
         );
 
         this.context.subscriptions.push(
             vscode.commands.registerCommand(commands.ignorePackage, async (item: HoverData | SecretsHoverData | IacHoverData | AscaHoverData | ContainersHoverData) => {
-                this.logUserEvent("click", TELEMETRY_CLICK_SUB_TYPE.ignoreVul, item);
+                this.logUserEvent("click", TELEMETRY_CLICK_SUB_TYPE.ignoreVul, item, 1);
 
 
                 try {
@@ -684,7 +684,7 @@ export class CopilotChatCommand {
 
         this.context.subscriptions.push(
             vscode.commands.registerCommand(commands.ignoreAll, async (item: HoverData | ContainersHoverData) => {
-                this.logUserEvent("click", constants.ignoreAll, item);
+                let ignoredCount = 0;
                 try {
                     if (isContainersHoverData(item)) {
                         const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
@@ -696,7 +696,8 @@ export class CopilotChatCommand {
                         const ignoreManager = getInitializedIgnoreManager(workspaceFolder);
                         const scanner = this.containersScanner as ContainersScannerService;
 
-                        const affectedFiles = await findAndIgnoreMatchingContainersInWorkspace(item, scanner, ignoreManager, this.logs);
+                        const { affected: affectedFiles, count } = await findAndIgnoreMatchingContainersInWorkspace(item, scanner, ignoreManager, this.logs);
+                        ignoredCount = count;
                         await rescanContainerFiles(affectedFiles, scanner, this.logs);
 
                         vscode.window.showInformationMessage(
@@ -708,7 +709,8 @@ export class CopilotChatCommand {
                         const ignoreManager = getInitializedIgnoreManager(workspaceFolder);
                         const scanner = this.ossScanner as OssScannerService;
 
-                        const affectedFiles = findAndIgnoreMatchingPackages(ossItem, scanner, ignoreManager);
+                        const { affected: affectedFiles, count } = findAndIgnoreMatchingPackages(ossItem, scanner, ignoreManager);
+                        ignoredCount = count;
                         await rescanFiles(affectedFiles, scanner, this.logs);
 
                         vscode.window.showInformationMessage(
@@ -718,6 +720,8 @@ export class CopilotChatCommand {
                 } catch (err) {
                     this.logs.error(`Failed to ignore all: ${err}`);
                     vscode.window.showErrorMessage(`Failed to ignore all: ${err}`);
+                } finally {
+                    this.logUserEvent("click", constants.ignoreAll, item, ignoredCount);
                 }
             })
         );
