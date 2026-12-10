@@ -202,7 +202,12 @@ export class CopilotChatCommand {
 
     private async handleKiroIDE(question: string) {
         const executeFunction = async () => {
-            await vscode.commands.executeCommand("kiroAgent.focusContinueInputWithoutClear");
+            // Focusing the chat input is best-effort: continue so paste and submit still run.
+            try {
+                await vscode.commands.executeCommand("kiroAgent.focusChatInput");
+            } catch (focusErr) {
+                this.logs.warn(`Kiro focus command failed, continuing without it: ${focusErr}`);
+            }
             await new Promise(resolve => setTimeout(resolve, 100));
             await vscode.commands.executeCommand("kiroAgent.newSession");
             await new Promise(resolve => setTimeout(resolve, 100));
