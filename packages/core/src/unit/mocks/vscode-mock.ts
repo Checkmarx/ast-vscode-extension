@@ -10,6 +10,7 @@ const registeredCallbacks: Record<string, (...args: any[]) => any> = {};
 
 const mockDiagnosticCollection = {
     set: sinon.stub(),
+    get: sinon.stub(),
     delete: sinon.stub(),
     clear: sinon.stub(),
     dispose: sinon.stub(),
@@ -17,6 +18,7 @@ const mockDiagnosticCollection = {
 
 function resetMocks() {
     mockDiagnosticCollection.set.reset();
+    mockDiagnosticCollection.get.reset();
     mockDiagnosticCollection.delete.reset();
     mockDiagnosticCollection.clear.reset();
     mockDiagnosticCollection.dispose.reset();
