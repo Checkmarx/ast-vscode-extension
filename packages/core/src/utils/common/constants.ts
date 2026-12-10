@@ -42,6 +42,11 @@ export const constants = {
     const extensionType = getExtensionType();
     return extensionType === 'checkmarx' ? 'Checkmarx_One_Assist' : 'Checkmarx_Developer_Assist';
   },
+  // Antigravity IDE native assistant (mcp_config.json) server name, same pattern as the Codex name
+  getAntigravityMcpServerName: (): string => {
+    const extensionType = getExtensionType();
+    return extensionType === 'checkmarx' ? 'Checkmarx_One_Assist' : 'Checkmarx_One_Developer_Assist';
+  },
   // Names this extension used before the rename; migrated at activation and removed on every write
   getLegacyMcpServerNames: (): string[] => {
     const extensionType = getExtensionType();

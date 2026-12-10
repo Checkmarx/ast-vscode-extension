@@ -264,7 +264,7 @@ describe("MCP Settings Injector", () => {
 
       await migrateLegacyMcpServerNames();
 
-      expect(JSON.parse(written.get(antigravityPath) as string)).to.deep.equal({ mcpServers: { "Checkmarx One Assist": { serverUrl: ourUrl } } });
+      expect(JSON.parse(written.get(antigravityPath) as string)).to.deep.equal({ mcpServers: { "Checkmarx_One_Assist": { serverUrl: ourUrl } } });
     });
 
     it("Claude: migrates the legacy entry in ~/.claude.json", async () => {
@@ -644,11 +644,11 @@ describe("MCP Settings Injector", () => {
     }
 
     /** The server entry written to Antigravity's mcp_config.json. */
-    function writtenAntigravityEntry(): Record<string, any> {
+    function writtenAntigravityEntry(serverName: string = getCheckmarxMcpServerName()): Record<string, any> {
       const call = (fsStubs.writeFileSync as sinon.SinonStub).getCalls().find(c => c.args[0] === antigravityPath);
       expect(call, "mcp_config.json was not written").to.not.be.undefined;
       const config = JSON.parse(call!.args[1] as string);
-      return config.mcpServers[getCheckmarxMcpServerName()];
+      return config.mcpServers[serverName];
     }
 
     it("OAuth: writes a remote server using the serverUrl key, with no url key", async () => {
@@ -656,7 +656,7 @@ describe("MCP Settings Injector", () => {
 
       await initializeMcpConfiguration(validMockJwt);
 
-      const entry = writtenAntigravityEntry();
+      const entry = writtenAntigravityEntry(constants.getAntigravityMcpServerName());
       expect(entry.serverUrl).to.match(/\/api\/security-mcp\/mcp\/[^/]+$/);
       expect(entry).to.not.have.property("url");
     });
@@ -666,7 +666,7 @@ describe("MCP Settings Injector", () => {
 
       await initializeMcpConfiguration(validMockJwt);
 
-      const entry = writtenAntigravityEntry();
+      const entry = writtenAntigravityEntry(constants.getAntigravityMcpServerName());
       expect(entry.serverUrl).to.match(/\/api\/security-mcp\/mcp$/);
       expect(entry).to.not.have.property("url");
       expect(entry.headers["cx-origin"]).to.equal("Antigravity");

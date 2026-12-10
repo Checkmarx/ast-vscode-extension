@@ -87,6 +87,9 @@ function withoutCheckmarxServers(servers: Record<string, McpServer> = {}): Recor
 	const updated = { ...servers };
 	const legacyName = findLegacyServerName(servers);
 	delete updated[getCheckmarxMcpServerName()];
+	if (isIDE(constants.antigravityAgent)) {
+		delete updated[constants.getAntigravityMcpServerName()];
+	}
 	if (legacyName) {
 		delete updated[legacyName];
 	}
@@ -94,7 +97,9 @@ function withoutCheckmarxServers(servers: Record<string, McpServer> = {}): Recor
 }
 
 function hasCheckmarxServer(servers: Record<string, McpServer> = {}): boolean {
-	return !!servers[getCheckmarxMcpServerName()] || !!findLegacyServerName(servers);
+	return !!servers[getCheckmarxMcpServerName()]
+		|| (isIDE(constants.antigravityAgent) && !!servers[constants.getAntigravityMcpServerName()])
+		|| !!findLegacyServerName(servers);
 }
 
 /** The server map with our legacy entry moved to the current name (an existing current entry wins), or undefined when there is none. */
@@ -104,7 +109,8 @@ function renameLegacyServer(servers: Record<string, McpServer> = {}): Record<str
 		return undefined;
 	}
 	const updated = withoutCheckmarxServers(servers);
-	updated[getCheckmarxMcpServerName()] = servers[getCheckmarxMcpServerName()] ?? servers[legacyName];
+	const targetName = isIDE(constants.antigravityAgent) ? constants.getAntigravityMcpServerName() : getCheckmarxMcpServerName();
+	updated[targetName] = servers[targetName] ?? servers[legacyName];
 	return updated;
 }
 
@@ -352,7 +358,7 @@ function getOAuthMcpTemplateForIde(url: string): { servers?: Record<string, any>
 	if (isIDE(constants.antigravityAgent)) {
 		return {
 			mcpServers: {
-				[getCheckmarxMcpServerName()]: {
+				[constants.getAntigravityMcpServerName()]: {
 					serverUrl: url
 				}
 			}
@@ -545,7 +551,8 @@ async function updateMcpJsonFile(mcpServer: McpServer): Promise<void> {
 		const serverEntry = mcpConfigPath.includes(".claude")
 			? { type: "http", url: mcpServer.url, headers: mcpServer.headers }
 			: mcpServer;
-		mcpConfig.mcpServers[getCheckmarxMcpServerName()] = serverEntry as McpServer;
+		const mcpName = isIDE(constants.antigravityAgent) ? constants.getAntigravityMcpServerName() : getCheckmarxMcpServerName();
+		mcpConfig.mcpServers[mcpName] = serverEntry as McpServer;
 	}
 
 	try {
@@ -869,7 +876,8 @@ async function updateMcpJsonFileOAuth(oauthUrl: string): Promise<void> {
 	else {
 		// Clear old entry (and the pre-rename name) to avoid merging with old APIKey config
 		mcpConfig.mcpServers = withoutCheckmarxServers(mcpConfig.mcpServers);
-		mcpConfig.mcpServers[getCheckmarxMcpServerName()] = oauthTemplate.mcpServers?.[getCheckmarxMcpServerName()] as any;
+		const mcpName = isIDE(constants.antigravityAgent) ? constants.getAntigravityMcpServerName() : getCheckmarxMcpServerName();
+		mcpConfig.mcpServers[mcpName] = oauthTemplate.mcpServers?.[mcpName] as any;
 	}
 
 	try {
