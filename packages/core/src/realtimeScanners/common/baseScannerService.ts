@@ -7,6 +7,8 @@ import { IScannerService, IScannerConfig, AscaHoverData, SecretsHoverData } from
 import { createHash } from "crypto";
 import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/dist/main/oss/CxRealtimeEngineStatus";
 import { ThemeUtils } from "../../utils/themeUtils";
+import { cx } from "../../cx";
+import { ScanStatusService, displayEngineName } from "./scanStatusService";
 
 export abstract class BaseScannerService implements IScannerService {
   protected editorChangeListener: vscode.Disposable | undefined;
@@ -89,7 +91,94 @@ export abstract class BaseScannerService implements IScannerService {
     return BaseScannerService.hoverDataMaps.get(engineName);
   }
 
-  abstract scan(document: vscode.TextDocument, logs: Logs): Promise<void>;
+  /** Runs the scanner-specific scan. Status reporting is handled by {@link scan}. */
+  protected abstract doScan(document: vscode.TextDocument, logs: Logs): Promise<void>;
+
+  /**
+   * Returns a human-readable reason why this scanner will not scan the document,
+   * or undefined when the file is supported. Scanners override this to be specific.
+   */
+  protected getSkipReason(document: vscode.TextDocument): string | undefined {
+    return this.shouldScanFile(document) ? undefined : "file type is not supported";
+  }
+
+  private scanFailures = new Set<string>();
+
+  /** Called by scanners from their catch blocks so the status reflects the failure. */
+  protected markScanFailed(uri: vscode.Uri): void {
+    this.scanFailures.add(uri.toString());
+  }
+
+  private get engineLabel(): string {
+    return this.config.engineName;
+  }
+
+  private get engineDisplayName(): string {
+    return displayEngineName(this.config.engineName);
+  }
+
+  public async scan(document: vscode.TextDocument, logs: Logs): Promise<void> {
+    // Output channels, git diffs etc. are never scannable; stay silent (logging
+    // to the output channel would otherwise trigger more document events).
+    if (document.uri.scheme !== "file") {
+      return;
+    }
+    const filePath = document.uri.fsPath.split("\\").join("/");
+    if (filePath.includes("/node_modules/")) {
+      return;
+    }
+
+    const status = ScanStatusService.getInstance();
+    const uri = document.uri;
+
+    const skip = (reason: string) => {
+      if (status.onScanSkipped(uri, this.engineLabel, reason)) {
+        logs.info(`${this.engineDisplayName}: skipped ${path.basename(document.uri.fsPath)} - ${reason}`);
+      }
+    };
+
+    // Unsupported file types are known synchronously: report the skip right away.
+    const reason = this.getSkipReason(document);
+    if (reason) {
+      skip(reason);
+      return;
+    }
+
+    const key = uri.toString();
+    this.scanFailures.delete(key);
+    // Mark as scanning before the async auth check so the UI never shows a
+    // transient "skipped / not scanned" state while the scan is being prepared.
+    status.onScanStarted(uri, this.engineLabel);
+    let aborted = false;
+    try {
+      if (
+        !(
+          (await cx.isValidConfiguration()) &&
+          ((await cx.isCxOneAssistEnabled(logs)) || (await cx.isStandaloneEnabled(logs)))
+        )
+      ) {
+        const notSignedIn = "not signed in or Assist is not enabled";
+        if (status.onScanAborted(uri, this.engineLabel, notSignedIn)) {
+          logs.info(`${this.engineDisplayName}: skipped ${path.basename(document.uri.fsPath)} - ${notSignedIn}`);
+        }
+        aborted = true;
+        return;
+      }
+      status.clearSkipReason(uri, this.engineLabel);
+      await this.doScan(document, logs);
+    } catch (error) {
+      this.scanFailures.add(key);
+      throw error;
+    } finally {
+      if (aborted) {
+        this.scanFailures.delete(key);
+      } else if (this.scanFailures.delete(key)) {
+        status.onScanFailed(uri, this.engineLabel, "scan error, see Output");
+      } else {
+        status.onScanFinished(uri, this.engineLabel, this.diagnosticCollection.get(uri)?.length ?? 0);
+      }
+    }
+  }
 
   abstract updateProblems<T = unknown>(problems: T, uri: vscode.Uri): void;
 
@@ -102,6 +191,8 @@ export abstract class BaseScannerService implements IScannerService {
 
   async clearProblems(): Promise<void> {
     this.diagnosticCollection.clear();
+    // Scanner disabled/cleared: drop its results from the status bar too.
+    ScanStatusService.getInstance().clearEngine(this.engineLabel);
   }
 
   shouldScanFile(document: vscode.TextDocument): boolean {
