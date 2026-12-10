@@ -9,7 +9,7 @@ import { Logs } from "../../models/logs";
 // Minimal concrete subclass to exercise the abstract base class
 class TestScanner extends BaseScannerService {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  async scan(_document: vscode.TextDocument, _logs: Logs): Promise<void> {
+  protected async doScan(_document: vscode.TextDocument, _logs: Logs): Promise<void> {
     // no-op
   }
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
