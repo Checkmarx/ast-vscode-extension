@@ -295,10 +295,6 @@ export const constants = {
       ? "Checkmarx Self-Healing"
       : "Checkmarx Developer Assist Self-Healing";
   },
-  getSelfHealingDontShowAgainKey: (): string => {
-    const extensionType = getExtensionType();
-    return extensionType === 'checkmarx' ? 'selfHealingPromptDismissed' : 'selfHealingPromptDismissedDevAssist';
-  },
   // The checkbox value from the last signed-in session. The checkbox itself is off while signed out.
   getSelfHealingSavedStateKey: (): string => {
     const extensionType = getExtensionType();
@@ -311,6 +307,14 @@ export const constants = {
     ["plugin", "marketplace", "add", "https://github.com/Checkmarx/cx-agentic-ai"],
     ["plugin", "install", "cx-devassist@cx-devassist-marketplace"],
   ],
+  // Arguments for the Claude Code CLI ("claude ..."): add the marketplace, then install the plugin. Claude Code
+  // keeps plugins in ~/.claude/plugins for the terminal and for its VS Code extension alike.
+  cxDevAssistClaudePluginCliInstallArgs: [
+    ["plugin", "marketplace", "add", "Checkmarx/cx-agentic-ai"],
+    ["plugin", "install", "cx-devassist@cx-devassist-marketplace"],
+  ],
+  // The "AI Assistant" dropdown (Copilot | Claude | Codex); its section is getAiAssistantConfigSection()
+  aiAssistantConfigKey: "AI Assistant",
   // VS Code agent plugins (Chat > Agent Customizations > Plugins)
   cxAgenticAiMarketplaceRepo: "Checkmarx/cx-agentic-ai",
   // VS Code reads a GitHub marketplace from the "main" branch unless a ref is given; the repo uses "master"
