@@ -36,6 +36,8 @@ import {
   SelfHealingPromptState,
   setCopilotCliDeps,
   setClaudeCliDeps,
+  setCodexCliDeps,
+  getCodexConfigPath,
   getClaudeInstalledPluginsPath,
   getClaudeSettingsPath,
   stripJsonComments,
@@ -99,6 +101,8 @@ describe("Checkmarx Self-Healing", () => {
     setCopilotCliDeps({ find: () => undefined, run: () => Promise.resolve({ ok: false, output: "not in tests" }) });
     // ... nor the real Claude Code CLI
     setClaudeCliDeps({ find: () => undefined, run: () => Promise.resolve({ ok: false, output: "not in tests" }) });
+    // ... nor the real Codex CLI
+    setCodexCliDeps({ find: () => undefined, run: () => Promise.resolve({ ok: false, output: "not in tests" }) });
     setExtensionConfig({
       extensionId: "cx-dev-assist",
       commandPrefix: "cx-dev-assist",
@@ -112,6 +116,7 @@ describe("Checkmarx Self-Healing", () => {
     sandbox.restore();
     setCopilotCliDeps();
     setClaudeCliDeps();
+    setCodexCliDeps();
     osAny.homedir = originalHomedir;
     resetExtensionConfig();
     fs.rmSync(homeDir, { recursive: true, force: true });
@@ -362,6 +367,7 @@ describe("Checkmarx Self-Healing", () => {
           getVsCodeAgentPluginsCachePath(path.resolve(userDataDir)),
           getClaudeInstalledPluginsPath(homeDir),
           getClaudeSettingsPath(homeDir),
+          getCodexConfigPath(homeDir),
         ]);
       });
     });
@@ -693,6 +699,7 @@ describe("Checkmarx Self-Healing", () => {
         selfHealingMessages.installAssistant,
         selfHealingMessages.installCopilotButton,
         selfHealingMessages.installClaudeButton,
+        selfHealingMessages.installCodexButton,
       ]);
     });
 

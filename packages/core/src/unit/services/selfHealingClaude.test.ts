@@ -27,6 +27,7 @@ import {
   resetSelfHealingSessionState,
   selfHealingMessages,
   setClaudeCliDeps,
+  setCodexCliDeps,
   setCopilotCliDeps,
 } from "../../services/selfHealing";
 import { commands } from "../../utils/common/commandBuilder";
@@ -92,6 +93,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
     // Never run a real CLI from the tests
     setCopilotCliDeps({ find: () => undefined, run: () => Promise.resolve({ ok: false, output: "not in tests" }) });
     setClaudeCliDeps({ find: () => undefined, run: () => Promise.resolve({ ok: false, output: "not in tests" }) });
+    setCodexCliDeps({ find: () => undefined, run: () => Promise.resolve({ ok: false, output: "not in tests" }) });
     setExtensionConfig({
       extensionId: "ast-results",
       commandPrefix: "ast-results",
@@ -105,6 +107,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
     sandbox.restore();
     setCopilotCliDeps();
     setClaudeCliDeps();
+    setCodexCliDeps();
     osAny.homedir = originalHomedir;
     resetExtensionConfig();
     setIdeOnboardingAuthenticated(false);
@@ -112,7 +115,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
   });
 
   describe("command argument", () => {
-    it("accepts copilot, claude and all, in any case, also as a command-link array", () => {
+    it("accepts copilot, claude, codex and all, in any case, also as a command-link array", () => {
       expect(parseSelfHealingInstallTarget("copilot")).to.equal("copilot");
       expect(parseSelfHealingInstallTarget(" Claude ")).to.equal("claude");
       expect(parseSelfHealingInstallTarget("ALL")).to.equal("all");
@@ -120,7 +123,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
     });
 
     it("ignores anything else", () => {
-      for (const value of [undefined, null, "", "codex", "gemini", 3, {}, [], [3]]) {
+      for (const value of [undefined, null, "", "gemini", 3, {}, [], [3]]) {
         expect(parseSelfHealingInstallTarget(value), String(value)).to.equal(undefined);
       }
     });
@@ -214,18 +217,19 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
     });
 
     it("reads the preferred assistant from the AI Assistant dropdown", () => {
-      for (const [value, want] of [["Copilot", "copilot"], ["Claude", "claude"], ["Codex", undefined], ["", undefined], [undefined, undefined]] as const) {
+      for (const [value, want] of [["Copilot", "copilot"], ["Claude", "claude"], ["Codex", "codex"], ["Gemini", undefined], ["", undefined], [undefined, undefined]] as const) {
         const stub = stubDropdown(value);
         expect(getPreferredSelfHealingAssistant(), String(value)).to.equal(want);
         stub.restore();
       }
     });
 
-    it("flags a dropdown value other than Copilot or Claude as unsupported", () => {
+    it("flags a dropdown value other than Copilot, Claude or Codex as unsupported", () => {
       for (const [value, assistant, unsupported] of [
         ["Copilot", "copilot", false],
         ["Claude", "claude", false],
-        ["Codex", undefined, true],
+        ["Codex", "codex", false],
+        ["Gemini", undefined, true],
         ["all", undefined, false],
         ["", undefined, false],
         [undefined, undefined, false],
@@ -530,7 +534,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
         const copilotRun = ok();
         setCopilotCliDeps({ find: () => "copilot", run: copilotRun });
         sandbox.stub(mock.window, "showInformationMessage").resolves(undefined);
-        await getRegisteredCommandCallback(commands.installCxDevAssistPlugin)("codex");
+        await getRegisteredCommandCallback(commands.installCxDevAssistPlugin)("gemini");
         expect(copilotRun.called).to.equal(true);
       } finally {
         context.subscriptions.forEach((d: { dispose: () => void }) => d.dispose());
@@ -649,14 +653,14 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
         expect(execute.calledWith("extension.open", constants.copilotChatExtensionId)).to.equal(true);
       });
 
-      it("asks to switch the assistant for Codex and turns the checkbox off, without checking the plugin", async () => {
+      it("asks to switch the assistant for an unsupported one (Gemini) and turns the checkbox off, without checking the plugin", async () => {
         installExtensions(copilot, claude);
         const update = sandbox.stub().resolves(undefined);
         sandbox.stub(mock.workspace, "getConfiguration").callsFake(
           () =>
             ({
               get: (key: string, def?: unknown) =>
-                key === constants.aiAssistantConfigKey ? "Codex" : key === constants.activateSelfHealing ? true : def,
+                key === constants.aiAssistantConfigKey ? "Gemini" : key === constants.activateSelfHealing ? true : def,
               update,
             }) as any
         );
@@ -723,14 +727,14 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
         expect(show.called).to.equal(false);
       });
 
-      it("still warns and unchecks for Codex", async () => {
+      it("still warns and unchecks for an unsupported assistant", async () => {
         installExtensions(copilot, claude);
         const update = sandbox.stub().resolves(undefined);
         sandbox.stub(mock.workspace, "getConfiguration").callsFake(
           () =>
             ({
               get: (key: string, def?: unknown) =>
-                key === constants.aiAssistantConfigKey ? "Codex" : key === constants.activateSelfHealing ? true : def,
+                key === constants.aiAssistantConfigKey ? "Gemini" : key === constants.activateSelfHealing ? true : def,
               update,
             }) as any
         );
