@@ -5,5 +5,7 @@ export const DOC_LINKS = {
 	devAssistHelpLoginUrl: "https://docs.checkmarx.com/en/34965-549178-installation-and-initial-setup.html#UUID-b1540a08-d6cd-0894-262c-526dedf11c6d_id_RemediationToolEli-Step1-InstallingandConfiguringthePlugin",
 	copilotCliPluginUrl: "https://docs.checkmarx.com/en/34965-766857-copilot-cli-plugin.html",
 	claudePluginUrl: "https://docs.checkmarx.com/en/34965-754453-claude-code-cli-plugin.html",
+	// TODO: replace with the Codex plugin page on docs.checkmarx.com once it is published
+	codexPluginUrl: "https://github.com/Checkmarx/cx-agentic-ai",
 	feedback: "https://github.com/Checkmarx/ast-vscode-extension/issues/new/choose"
 };
