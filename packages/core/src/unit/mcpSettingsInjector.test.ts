@@ -143,6 +143,7 @@ describe("MCP Settings Injector", () => {
     const pluginBridge = { command: "sh", args: ["cx_run.sh", "mcp", "bridge"] };
     const cursorPath = path.join("/home/user", ".cursor", "mcp.json");
     const windsurfPath = path.join("/home/user", ".codeium", "windsurf", "mcp_config.json");
+    const antigravityPath = path.join("/home/user", ".gemini", "config", "mcp_config.json");
     const claudeJsonPath = path.join("/home/user", ".claude.json");
     const codexPath = path.join("/home/user", ".codex", "config.toml");
 
@@ -255,6 +256,15 @@ describe("MCP Settings Injector", () => {
       await migrateLegacyMcpServerNames();
 
       expect(JSON.parse(written.get(windsurfPath) as string)).to.deep.equal({ mcpServers: { "Checkmarx One Assist": { serverUrl: ourUrl } } });
+    });
+
+    it("Antigravity: migrates the legacy entry in ~/.gemini/config/mcp_config.json", async () => {
+      (utils.isIDE as sinon.SinonStub).withArgs(constants.antigravityAgent).returns(true);
+      const written = stubFiles({ [antigravityPath]: JSON.stringify({ mcpServers: { Checkmarx: { serverUrl: ourUrl } } }) });
+
+      await migrateLegacyMcpServerNames();
+
+      expect(JSON.parse(written.get(antigravityPath) as string)).to.deep.equal({ mcpServers: { "Checkmarx_One_Assist": { serverUrl: ourUrl } } });
     });
 
     it("Claude: migrates the legacy entry in ~/.claude.json", async () => {
@@ -613,6 +623,54 @@ describe("MCP Settings Injector", () => {
         ) ||
         (vscode.window.showErrorMessage as sinon.SinonStub).called
       ).to.be.true;
+    });
+  });
+
+  describe("Antigravity MCP config", () => {
+    const antigravityPath = path.join("/home/user", ".gemini", "config", "mcp_config.json");
+
+    beforeEach(() => {
+      (utils.isIDE as sinon.SinonStub).withArgs(constants.antigravityAgent).returns(true);
+      sandbox.stub(aiAssistantUtil, "resolveMcpTargets").returns(["ide-native-json"]);
+    });
+
+    function useMcpAuthMode(mode: string) {
+      (vscode.workspace.getConfiguration as sinon.SinonStub).returns({
+        get: sandbox.stub().callsFake((key?: string) => (key === "MCP Authentication" ? mode : {})),
+        update: sandbox.stub().resolves(),
+        has: sandbox.stub().returns(true),
+        inspect: sandbox.stub().returns(undefined),
+      } as any);
+    }
+
+    /** The server entry written to Antigravity's mcp_config.json. */
+    function writtenAntigravityEntry(serverName: string = getCheckmarxMcpServerName()): Record<string, any> {
+      const call = (fsStubs.writeFileSync as sinon.SinonStub).getCalls().find(c => c.args[0] === antigravityPath);
+      expect(call, "mcp_config.json was not written").to.not.be.undefined;
+      const config = JSON.parse(call!.args[1] as string);
+      return config.mcpServers[serverName];
+    }
+
+    it("OAuth: writes a remote server using the serverUrl key, with no url key", async () => {
+      useMcpAuthMode("OAuth");
+
+      await initializeMcpConfiguration(validMockJwt);
+
+      const entry = writtenAntigravityEntry(constants.getAntigravityMcpServerName());
+      expect(entry.serverUrl).to.match(/\/api\/security-mcp\/mcp\/[^/]+$/);
+      expect(entry).to.not.have.property("url");
+    });
+
+    it("Token Based: writes serverUrl and the Antigravity cx-origin header", async () => {
+      useMcpAuthMode("Token Based");
+
+      await initializeMcpConfiguration(validMockJwt);
+
+      const entry = writtenAntigravityEntry(constants.getAntigravityMcpServerName());
+      expect(entry.serverUrl).to.match(/\/api\/security-mcp\/mcp$/);
+      expect(entry).to.not.have.property("url");
+      expect(entry.headers["cx-origin"]).to.equal("Antigravity");
+      expect(entry.headers["Authorization"]).to.equal(validMockJwt);
     });
   });
 

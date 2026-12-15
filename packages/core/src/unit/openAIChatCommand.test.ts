@@ -520,4 +520,141 @@ describe("CopilotChatCommand", () => {
       expect(copilotChatCommand["claudeExtensionActivated"]).to.be.a("boolean");
     });
   });
+
+  describe("Antigravity IDE native chat", () => {
+    const prompt = "Fix this vulnerability";
+    let clock: sinon.SinonFakeTimers;
+    let executeCommandStub: sinon.SinonStub;
+    let readTextStub: sinon.SinonStub;
+    let writeTextStub: sinon.SinonStub;
+    let originalAppName: string;
+
+    beforeEach(() => {
+      // The handler waits between commands (new chat has to mount); fake timers keep the tests instant
+      clock = sandbox.useFakeTimers();
+      executeCommandStub = sandbox.stub(vscode.commands, "executeCommand").resolves(undefined);
+      readTextStub = sandbox.stub(vscode.env.clipboard, "readText").resolves("original clipboard");
+      writeTextStub = sandbox.stub(vscode.env.clipboard, "writeText").resolves();
+      originalAppName = (vscode.env as any).appName;
+    });
+
+    afterEach(() => {
+      (vscode.env as any).appName = originalAppName;
+    });
+
+    // Runs the handler and advances the fake clock past every internal wait
+    const runHandler = async () => {
+      const done = copilotChatCommand["handleAntigravityIDE"](prompt);
+      await clock.tickAsync(5000);
+      await done;
+    };
+
+    it("should open a new chat, fill the input with the plain prompt, then submit, in that order", async () => {
+      await runHandler();
+
+      const calls = executeCommandStub.getCalls().map(c => c.args);
+      expect(calls).to.deep.equal([
+        ["antigravity.startNewConversation"],
+        ["antigravity.addContext", prompt],
+        ["antigravity.triggerSend"],
+      ]);
+    });
+
+    it("should not attach a file or line to the prompt", async () => {
+      await runHandler();
+
+      // addContext is called with the prompt text only: no file/range item and no explainAndFixProblem prefix
+      const addContextCall = executeCommandStub.getCalls().find(c => c.args[0] === "antigravity.addContext");
+      expect(addContextCall!.args).to.have.length(2);
+      expect(executeCommandStub.calledWith("antigravity.explainAndFixProblem")).to.be.false;
+    });
+
+    it("should wait for the new chat to mount before filling the input", async () => {
+      const done = copilotChatCommand["handleAntigravityIDE"](prompt);
+
+      await clock.tickAsync(100);
+      expect(executeCommandStub.calledWith("antigravity.startNewConversation")).to.be.true;
+      expect(executeCommandStub.calledWith("antigravity.addContext")).to.be.false;
+
+      await clock.tickAsync(5000);
+      await done;
+      expect(executeCommandStub.calledWith("antigravity.addContext", prompt)).to.be.true;
+    });
+
+    it("should not touch the clipboard on a successful send", async () => {
+      await runHandler();
+
+      expect(writeTextStub.called).to.be.false;
+      expect(readTextStub.called).to.be.false;
+    });
+
+    it("should log the error, copy the prompt to the clipboard and tell the user when a command fails", async () => {
+      const infoStub = vscode.window.showInformationMessage as sinon.SinonStub;
+      executeCommandStub.withArgs("antigravity.addContext").rejects(new Error("command 'antigravity.addContext' not found"));
+
+      await runHandler();
+
+      expect((mockLogs.error as sinon.SinonStub).called).to.be.true;
+      expect(executeCommandStub.calledWith("antigravity.triggerSend")).to.be.false;
+      // Same safety net as the other IDEs: the prompt is on the clipboard for manual pasting
+      expect(writeTextStub.calledOnceWithExactly(prompt)).to.be.true;
+      expect(infoStub.calledOnce).to.be.true;
+      expect(infoStub.firstCall.args[0]).to.match(/copied to your clipboard/);
+    });
+
+    it("should still show the message when the clipboard write fails", async () => {
+      const infoStub = vscode.window.showInformationMessage as sinon.SinonStub;
+      executeCommandStub.withArgs("antigravity.triggerSend").rejects(new Error("boom"));
+      writeTextStub.rejects(new Error("clipboard unavailable"));
+
+      await runHandler();
+
+      expect((mockLogs.error as sinon.SinonStub).callCount).to.equal(2);
+      expect(infoStub.calledOnce).to.be.true;
+    });
+
+    describe("routing", () => {
+      let handlerStub: sinon.SinonStub;
+
+      const stubPreferNative = (preferNative: boolean) => {
+        sandbox.stub(vscode.workspace, "getConfiguration").returns({
+          get: (key: string, defaultValue?: unknown) => (key === "Prefer Native AI Assistant" ? preferNative : defaultValue),
+        } as any);
+      };
+
+      beforeEach(() => {
+        handlerStub = sandbox.stub(copilotChatCommand as any, "handleAntigravityIDE").resolves();
+      });
+
+      it("should use the Antigravity handler when running in Antigravity with Prefer Native AI Assistant checked", async () => {
+        (vscode.env as any).appName = "Antigravity IDE";
+        stubPreferNative(true);
+
+        await copilotChatCommand["openChatWithPrompt"](prompt);
+
+        expect(handlerStub.calledOnceWithExactly(prompt)).to.be.true;
+      });
+
+      it("should fall back to the Antigravity handler when Prefer Native AI Assistant is unchecked and no Claude or Codex is selected", async () => {
+        // Same as Kiro, Windsurf and Cursor: with the dropdown on Copilot, the native IDE chat is the fallback
+        (vscode.env as any).appName = "Antigravity IDE";
+        stubPreferNative(false);
+
+        await copilotChatCommand["openChatWithPrompt"](prompt);
+
+        expect(handlerStub.calledOnceWithExactly(prompt)).to.be.true;
+      });
+
+      it("should not use the Antigravity handler in other IDEs", async () => {
+        (vscode.env as any).appName = "Kiro";
+        stubPreferNative(true);
+        const kiroStub = sandbox.stub(copilotChatCommand as any, "handleKiroIDE").resolves();
+
+        await copilotChatCommand["openChatWithPrompt"](prompt);
+
+        expect(kiroStub.calledOnce).to.be.true;
+        expect(handlerStub.called).to.be.false;
+      });
+    });
+  });
 });

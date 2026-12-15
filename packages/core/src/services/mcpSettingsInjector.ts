@@ -87,6 +87,9 @@ function withoutCheckmarxServers(servers: Record<string, McpServer> = {}): Recor
 	const updated = { ...servers };
 	const legacyName = findLegacyServerName(servers);
 	delete updated[getCheckmarxMcpServerName()];
+	if (isIDE(constants.antigravityAgent)) {
+		delete updated[constants.getAntigravityMcpServerName()];
+	}
 	if (legacyName) {
 		delete updated[legacyName];
 	}
@@ -94,7 +97,9 @@ function withoutCheckmarxServers(servers: Record<string, McpServer> = {}): Recor
 }
 
 function hasCheckmarxServer(servers: Record<string, McpServer> = {}): boolean {
-	return !!servers[getCheckmarxMcpServerName()] || !!findLegacyServerName(servers);
+	return !!servers[getCheckmarxMcpServerName()]
+		|| (isIDE(constants.antigravityAgent) && !!servers[constants.getAntigravityMcpServerName()])
+		|| !!findLegacyServerName(servers);
 }
 
 /** The server map with our legacy entry moved to the current name (an existing current entry wins), or undefined when there is none. */
@@ -104,7 +109,8 @@ function renameLegacyServer(servers: Record<string, McpServer> = {}): Record<str
 		return undefined;
 	}
 	const updated = withoutCheckmarxServers(servers);
-	updated[getCheckmarxMcpServerName()] = servers[getCheckmarxMcpServerName()] ?? servers[legacyName];
+	const targetName = isIDE(constants.antigravityAgent) ? constants.getAntigravityMcpServerName() : getCheckmarxMcpServerName();
+	updated[targetName] = servers[targetName] ?? servers[legacyName];
 	return updated;
 }
 
@@ -297,6 +303,9 @@ function removeFromCodexConfig(): void {
 }
 
 function getCxOrigin(): string {
+	if (isIDE(constants.antigravityAgent)) {
+		return constants.antigravityAgent;
+	}
 	if (isIDE(constants.kiroAgent)) {
 		return constants.kiroAgent;
 	}
@@ -345,7 +354,16 @@ function getOAuthMcpTemplateForIde(url: string): { servers?: Record<string, any>
 		};
 	}
 
-	// Windsurf, Windsurf-Next, Devin, Devin-Next, Kiro use 'mcpServers' key
+	// Windsurf, Windsurf-Next, Devin, Devin-Next, Kiro, Antigravity use 'mcpServers' key
+	if (isIDE(constants.antigravityAgent)) {
+		return {
+			mcpServers: {
+				[constants.getAntigravityMcpServerName()]: {
+					serverUrl: url
+				}
+			}
+		};
+	}
 	if (isIDE(constants.windsurfAgent) ||
 		isIDE(constants.windsurfNextAgent) ||
 		isIDE(constants.devinAgent) ||
@@ -481,6 +499,10 @@ function getMcpConfigPath(): string {
 	if (isIDE(constants.kiroAgent)) {
 		return path.join(homeDir, ".kiro", "settings", "mcp.json");
 	}
+	// Antigravity IDE: mcpServers key, remote servers use `serverUrl` (like Windsurf). Source: https://antigravity.google/docs/mcp
+	if (isIDE(constants.antigravityAgent)) {
+		return path.join(homeDir, ".gemini", "config", "mcp_config.json");
+	}
 	// Claude: primary path; updateMcpJsonFile also writes to ~/.claude.json for compatibility
 	if (isIDE(constants.claudeAgent)) {
 		return path.join(homeDir, ".claude", "settings.json");
@@ -529,7 +551,8 @@ async function updateMcpJsonFile(mcpServer: McpServer): Promise<void> {
 		const serverEntry = mcpConfigPath.includes(".claude")
 			? { type: "http", url: mcpServer.url, headers: mcpServer.headers }
 			: mcpServer;
-		mcpConfig.mcpServers[getCheckmarxMcpServerName()] = serverEntry as McpServer;
+		const mcpName = isIDE(constants.antigravityAgent) ? constants.getAntigravityMcpServerName() : getCheckmarxMcpServerName();
+		mcpConfig.mcpServers[mcpName] = serverEntry as McpServer;
 	}
 
 	try {
@@ -571,7 +594,7 @@ async function removeMcpFromJsonFile(): Promise<void> {
 	const fileContent = fs.readFileSync(mcpConfigPath, "utf-8");
 	const mcpConfig: McpConfig = JSON.parse(fileContent);
 
-	// Remove from mcpServers (for Cursor, Windsurf, Kiro)
+	// Remove from mcpServers (for Cursor, Windsurf, Kiro, Antigravity; the path comes from getMcpConfigPath)
 	if (mcpConfig.mcpServers && hasCheckmarxServer(mcpConfig.mcpServers)) {
 		mcpConfig.mcpServers = withoutCheckmarxServers(mcpConfig.mcpServers);
 		fs.writeFileSync(mcpConfigPath, JSON.stringify(mcpConfig, null, 2), "utf-8");
@@ -744,7 +767,7 @@ export async function initializeMcpConfiguration(apiKey: string, context?: vscod
 			const fullUrl = `${baseUrl}/api/security-mcp/mcp`;
 			console.log(`Token Based mode - MCP URL: ${fullUrl}`);
 			const mcpServer: McpServer = {
-				...((isIDE(constants.windsurfAgent) || isIDE(constants.windsurfNextAgent) || isIDE(constants.devinAgent) || isIDE(constants.devinNextAgent)) ? { serverUrl: fullUrl } : { url: fullUrl }),
+				...((isIDE(constants.windsurfAgent) || isIDE(constants.windsurfNextAgent) || isIDE(constants.devinAgent) || isIDE(constants.devinNextAgent) || isIDE(constants.antigravityAgent)) ? { serverUrl: fullUrl } : { url: fullUrl }),
 				headers: {
 					"cx-origin": getCxOrigin(),
 					"Authorization": apiKey,
@@ -853,7 +876,8 @@ async function updateMcpJsonFileOAuth(oauthUrl: string): Promise<void> {
 	else {
 		// Clear old entry (and the pre-rename name) to avoid merging with old APIKey config
 		mcpConfig.mcpServers = withoutCheckmarxServers(mcpConfig.mcpServers);
-		mcpConfig.mcpServers[getCheckmarxMcpServerName()] = oauthTemplate.mcpServers?.[getCheckmarxMcpServerName()] as any;
+		const mcpName = isIDE(constants.antigravityAgent) ? constants.getAntigravityMcpServerName() : getCheckmarxMcpServerName();
+		mcpConfig.mcpServers[mcpName] = oauthTemplate.mcpServers?.[mcpName] as any;
 	}
 
 	try {
