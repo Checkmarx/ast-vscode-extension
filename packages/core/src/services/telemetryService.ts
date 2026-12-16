@@ -83,7 +83,7 @@ export function toPayload(event: TelemetryEvent): TelemetryPayload {
     eventType: event.type,
     subType: event.subType,
     status: event.status,
-    engine: event.engine?.toLowerCase(),
+    engine: event.engine,
     problemSeverity: event.problemSeverity,
     totalCount: event.totalCount,
     aiProvider: event.aiProvider,

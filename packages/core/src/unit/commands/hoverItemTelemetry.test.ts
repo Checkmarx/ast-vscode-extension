@@ -67,7 +67,7 @@ describe("hoverItemTelemetry", () => {
       expect(payload).to.include({
         eventType: "click",
         subType: "fixWithAIChat",
-        engine: "oss",
+        engine: "Oss",
         problemSeverity: "High",
         aiProvider: "Copilot",
         status: "success",

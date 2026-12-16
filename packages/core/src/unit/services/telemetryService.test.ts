@@ -67,7 +67,7 @@ describe("telemetryService", () => {
       });
       expect(payload).to.include({
         agent: "VS Code", agentVersion: "1.140.0", cxPluginVersion: "2.74.0", pluginType: "IDE",
-        eventType: "scan", subType: "scantriggered", status: "success", engine: "asca",
+        eventType: "scan", subType: "scantriggered", status: "success", engine: "Asca",
         problemSeverity: "High", totalCount: 2, repoUrl: "https://github.com/org/repo",
       });
       expect(payload.eventAttributes).to.include({ apiVersion: "v2" });
