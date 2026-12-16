@@ -62,7 +62,7 @@ describe("scan telemetry", () => {
       expect(payload).to.include({
         eventType: "scan",
         subType: "scantriggered",
-        engine: "Asca",
+        engine: "asca",
         totalCount: 5,
         status: "success",
         statusResult: "Critical=0, High=2, Medium=1, Low=1, Info=1",
@@ -99,7 +99,7 @@ describe("scan telemetry", () => {
       logScanFailure("IaC", new Error("docker not found token=abc"), "/repo/main.tf");
       await flushPromises();
       const payload = stub.firstCall.args[0];
-      expect(payload).to.include({ eventType: "scan", engine: "IaC", status: "failure" });
+      expect(payload).to.include({ eventType: "scan", engine: "iac", status: "failure" });
       expect(payload.statusResult).to.equal("Scan failed. Reason: docker not found token=***, Error Code: N/A");
     });
   });
