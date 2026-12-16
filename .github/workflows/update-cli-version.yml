@@ -101,7 +101,11 @@ jobs:
 
       - name: Install Dependencies and Update package-lock.json
         run: |
-          npm run install:all
+          # npm install, not install:all (npm ci): packages/core/package.json now has the new wrapper
+          # version, so the lock files of core and of the two packages that include it must be updated.
+          for pkg in core checkmarx project-ignite; do
+            (cd "packages/${pkg}" && npm install --ignore-scripts)
+          done
 
       - name: Check for Changes
         id: check_changes
