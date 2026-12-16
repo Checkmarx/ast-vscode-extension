@@ -13,6 +13,7 @@ import { minimatch } from "minimatch";
 import { IgnoreFileManager } from "../../common/ignoreFileManager";
 import { ThemeUtils } from "../../../utils/themeUtils";
 import { logScanFailure, logScanResults } from "../common";
+import { getSeverityThreshold, isVisibleForThreshold } from "../../../utils/severityThreshold";
 
 export class OssScannerService extends BaseScannerService {
   private themeChangeListener: vscode.Disposable | undefined;
@@ -146,12 +147,14 @@ export class OssScannerService extends BaseScannerService {
     return this.matchesManifestPattern(document.uri.fsPath);
   }
 
-  async scan(document: vscode.TextDocument, logs: Logs): Promise<void> {
-    if (!(await cx.isValidConfiguration() && (await cx.isCxOneAssistEnabled(logs) || await cx.isStandaloneEnabled(logs)))) {
-      return;
-    }
+  protected getSkipReason(document: vscode.TextDocument): string | undefined {
+    return this.shouldScanFile(document)
+      ? undefined
+      : "not a supported package manifest file";
+  }
 
-    if (!this.shouldScanFile(document)) {
+  protected async doScan(document: vscode.TextDocument, logs: Logs): Promise<void> {
+        if (!this.shouldScanFile(document)) {
       return;
     }
 
@@ -179,7 +182,7 @@ export class OssScannerService extends BaseScannerService {
         ? IgnoreFileManagerInstance.getIgnoredPackagesTempFile()
         : undefined;
 
-      const scanResults = await cx.ossScanResults(mainTempPath, ignoredPackagesFile || "");
+      const scanResults = await cx.ossScanResults(mainTempPath, ignoredPackagesFile || "", getSeverityThreshold());
 
       const fullScanResults = IgnoreFileManager.getInstance().getIgnoredPackagesCount() > 0
         ? await cx.ossScanResults(mainTempPath, "")
@@ -214,6 +217,7 @@ export class OssScannerService extends BaseScannerService {
         []
       );
       console.error(error);
+      this.markScanFailed(document.uri);
       logs.error(this.config.errorMessage + `: ${error.message}`);
     } finally {
       this.deleteTempFolder(tempSubFolder);
@@ -548,6 +552,8 @@ export class OssScannerService extends BaseScannerService {
     const relativePath = path.relative(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '', filePath);
 
     Object.entries(ignoredData).forEach(([, entry]) => {
+      // Hide the ignored gutter for entries below the current severity threshold; the entry stays in the ignore file
+      if (!isVisibleForThreshold(entry.severity, getSeverityThreshold())) { return; }
       if (entry.type !== constants.ossRealtimeScannerEngineName) {
         return;
       }
@@ -721,6 +727,15 @@ export class OssScannerService extends BaseScannerService {
       filePath: uri.fsPath,
       line: range.start.line
     });
+  }
+
+  /** Clears all results and decorations for this scanner; only used when the severity threshold changes. */
+  public clearAllScanState(): void {
+    this.diagnosticCollection.clear();
+    this.diagnosticsMap.clear();
+    this.hoverMessages.clear();
+    Object.values(this.decorationsMap).forEach(map => map.clear());
+    vscode.window.visibleTextEditors.forEach(editor => this.applyDecorations(editor.document.uri));
   }
 
   public async clearProblems(): Promise<void> {

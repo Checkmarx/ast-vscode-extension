@@ -802,13 +802,13 @@ export class Cx implements CxPlatform {
         return errorRes;
     }
 
-    async scanAsca(sourcePath: string, ignorePath: string): Promise<CxAsca> {
+    async scanAsca(sourcePath: string, ignorePath: string, severityThreshold?: string): Promise<CxAsca> {
         let config = await this.getAstConfiguration();
         if (!config) {
             config = new CxConfig();
         }
         const cx = new CxWrapper(config);
-        const scans = await cx.scanAsca(sourcePath, false, ignorePath);
+        const scans = await cx.scanAsca(sourcePath, false, ignorePath, severityThreshold);
         if (scans.payload && scans.exitCode === 0) {
             return scans.payload[0];
         } else {
@@ -816,14 +816,14 @@ export class Cx implements CxPlatform {
         }
     }
 
-    async scanContainers(sourcePath: string, ignoredFilePath?: string): Promise<CxOssResult[]> {
+    async scanContainers(sourcePath: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxOssResult[]> {
         let config = await this.getAstConfiguration();
         if (!config) {
             config = new CxConfig();
         }
         const cx = new CxWrapper(config);
 
-        const scans = await cx.containersRealtimeScanResults(sourcePath, ignoredFilePath);
+        const scans = await cx.containersRealtimeScanResults(sourcePath, ignoredFilePath, severityThreshold);
         if (scans.payload && scans.exitCode === 0) {
             return scans.payload[0];
         } else {
@@ -831,14 +831,14 @@ export class Cx implements CxPlatform {
         }
     }
 
-    async ossScanResults(sourcePath: string, ignoredFilePath?: string): Promise<CxOssResult[]> {
+    async ossScanResults(sourcePath: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxOssResult[]> {
         let config = await this.getAstConfiguration();
         if (!config) {
             config = new CxConfig();
         }
 
         const cx = new CxWrapper(config);
-        const scans = await cx.ossScanResults(sourcePath, ignoredFilePath);
+        const scans = await cx.ossScanResults(sourcePath, ignoredFilePath, severityThreshold);
 
         if (scans.payload && scans.exitCode === 0) {
             return scans.payload[0];
@@ -848,14 +848,14 @@ export class Cx implements CxPlatform {
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    async iacScanResults(sourcePath: string, containersManagementTool: string, ignoredFilePath?: string): Promise<any[]> {
+    async iacScanResults(sourcePath: string, containersManagementTool: string, ignoredFilePath?: string, severityThreshold?: string): Promise<any[]> {
         let config = await this.getAstConfiguration();
         if (!config) {
             config = new CxConfig();
         }
 
         const cx = new CxWrapper(config);
-        const scans = await cx.iacRealtimeScanResults(sourcePath, containersManagementTool, ignoredFilePath);
+        const scans = await cx.iacRealtimeScanResults(sourcePath, containersManagementTool, ignoredFilePath, severityThreshold);
 
         if (scans.payload && scans.exitCode === 0) {
             return scans.payload[0];
@@ -864,14 +864,14 @@ export class Cx implements CxPlatform {
         }
     }
 
-    async secretsScanResults(sourcePath: string, ignoredFilePath?: string): Promise<CxSecretsResult[]> {
+    async secretsScanResults(sourcePath: string, ignoredFilePath?: string, severityThreshold?: string): Promise<CxSecretsResult[]> {
         let config = await this.getAstConfiguration();
         if (!config) {
             config = new CxConfig();
         }
 
         const cx = new CxWrapper(config);
-        const scans = await cx.secretsScanResults(sourcePath, ignoredFilePath);
+        const scans = await cx.secretsScanResults(sourcePath, ignoredFilePath, severityThreshold);
 
         if (scans.payload && scans.exitCode === 0) {
             return scans.payload[0];

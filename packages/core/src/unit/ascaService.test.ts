@@ -7,6 +7,9 @@ import { AscaScannerService } from '../realtimeScanners/scanners/asca/ascaScanne
 import type CxAsca from "@checkmarx/ast-cli-javascript-wrapper/dist/main/asca/CxAsca";
 import type { Uri } from 'vscode';
 import { constants } from '../utils/common/constants';
+import { cx, initialize } from '../cx';
+import { IgnoreFileManager } from '../realtimeScanners/common/ignoreFileManager';
+import { mock } from './mocks/vscode-mock';
 import { setExtensionConfig, resetExtensionConfig } from '../config/extensionConfig';
 
 describe('AscaScannerService', () => {
@@ -260,6 +263,52 @@ describe('AscaScannerService', () => {
             // Verify data is cleared
             expect(ascaService.getHoverData().size).to.equal(0);
             expect(ascaService.getDiagnosticsMap().size).to.equal(0);
+        });
+    });
+
+    describe('scan with a severity threshold', () => {
+        const details = [
+            { severity: 'Critical', ruleName: 'a', line: 1 },
+            { severity: 'High', ruleName: 'b', line: 2 },
+            { severity: 'Medium', ruleName: 'c', line: 3 },
+            { severity: 'Low', ruleName: 'd', line: 4 },
+        ];
+
+        it('passes the threshold to the CLI but keeps the ignore list based on an unfiltered scan', async () => {
+            initialize({ subscriptions: [] } as any);
+            const ignoreManager = {
+                setScannedFilePath: sandbox.stub(),
+                getIgnoredPackagesCount: sandbox.stub().returns(1),
+                removeMissingAsca: sandbox.stub(),
+            };
+            sandbox.stub(IgnoreFileManager, 'getInstance').returns(ignoreManager as any);
+            sandbox.stub(cx, 'isValidConfiguration').resolves(true);
+            sandbox.stub(cx, 'isCxOneAssistEnabled').resolves(true);
+            sandbox.stub(cx, 'isStandaloneEnabled').resolves(true);
+            const scanAsca = sandbox.stub(cx, 'scanAsca');
+            // The CLI honours the threshold; an unfiltered call (no threshold) returns every finding
+            scanAsca.callsFake((async (_p: string, _i: string, threshold?: string) => ({
+                scanDetails: threshold ? details.filter((d: any) => ['Critical', 'High'].includes(d.severity)) : details,
+            })) as any);
+            sandbox.stub(mock.workspace, 'getConfiguration').callsFake(() => ({ get: () => 'High' }) as any);
+            const updateProblems = sandbox.stub(ascaService, 'updateProblems');
+            const cleanup = sandbox.stub(ascaService as any, 'cleanupIgnoredEntries');
+            sandbox.stub(ascaService as any, 'isAscaResultIgnored').returns(false);
+            sandbox.stub(ascaService as any, 'saveFile').returns('/tmp/TestFile.java');
+            sandbox.stub(ascaService as any, 'createTempFolder');
+            sandbox.stub(ascaService as any, 'deleteTempFile');
+            sandbox.stub(ascaService as any, 'deleteTempFolder');
+            const logs: any = { info: sandbox.stub(), warn: sandbox.stub(), error: sandbox.stub(), debug: sandbox.stub() };
+            const document: any = { uri: mockUri, getText: () => 'class A {}' };
+
+            await ascaService.scan(document, logs);
+
+            expect(scanAsca.firstCall.args).to.deep.equal(['/tmp/TestFile.java', '', 'High']);
+            expect(scanAsca.secondCall.args).to.deep.equal(['/tmp/TestFile.java', '']);
+            expect(ignoreManager.removeMissingAsca.firstCall.args[0]).to.have.length(4);
+            expect(cleanup.firstCall.args[0]).to.have.length(4);
+            const displayed = (updateProblems.firstCall.args[0] as any).scanDetails.map((d: any) => d.severity);
+            expect(displayed).to.deep.equal(['Critical', 'High']);
         });
     });
 });

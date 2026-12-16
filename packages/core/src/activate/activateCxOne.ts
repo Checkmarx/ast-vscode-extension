@@ -3,6 +3,8 @@
  * [CHECKMARX-ONE] Cloud-based scanning features
  */
 
+import { SEVERITY_THRESHOLD_SETTING } from "../utils/severityThreshold";
+import { registerScanStatusBar } from "../realtimeScanners/common/scanStatusBar";
 import * as vscode from 'vscode';
 import { AstResultsProvider } from '../views/resultsView/astResultsProvider';
 import { AstResultsPromoProvider } from '../views/resultsView/astResultsPromoProvider';
@@ -73,6 +75,9 @@ export async function activateCxOne(context: vscode.ExtensionContext, logs: Logs
 
     const { scannerRegistry, ignoreFileManager, ossScanner, secretScanner, iacScanner, ascaScanner, containersScanner } =
         await setupRealtimeScanners(context, logs);
+
+    // Realtime scan visibility (status bar: progress + per-file result)
+    registerScanStatusBar(context);
 
     await setScanButtonDefaultIfScanIsNotRunning(context);
 
@@ -313,11 +318,13 @@ export async function activateCxOne(context: vscode.ExtensionContext, logs: Logs
 
     setupIgnoredStatusBar(context, logs, ignoreFileManager, ignoredStatusBarItem, cxOneAssistProvider);
 
-    // Development/testing command - not exposed in package.json
+    // Development/testing command used by the UI tests
     vscode.commands.registerCommand(commands.mockTokenTest, async () => {
         const authService = AuthService.getInstance(context);
-        await authService.saveToken(context, 'FAKE_TOKEN_FROM_TEST');
-        console.log('>> Mock token has been saved to secrets');
+        const realKey = process.env.TEST === 'uiEndToEnd' ? process.env.CX_APIKEY : undefined;
+        await authService.saveToken(context, realKey || 'FAKE_TOKEN_FROM_TEST');
+        await authService.saveLastAuthMethod('apiKey');
+        console.log(`>> ${realKey ? 'API key' : 'Mock token'} has been saved to secrets`);
         await authService.validateAndUpdateState();
     });
 
@@ -341,7 +348,9 @@ async function setupStatusBars(context: vscode.ExtensionContext, logs: Logs) {
 
     async function updateScaStatusBar() {
         const isStandalone = await cx.isStandaloneEnabled(logs);
-        if (!isStandalone) {
+        // Only visible while an SCA scan is running
+        const isRunning = runSCAScanStatusBar.text === constants.scaScanWaiting;
+        if (!isStandalone && isRunning) {
             runSCAScanStatusBar.show();
         } else {
             runSCAScanStatusBar.hide();
@@ -364,7 +373,9 @@ async function setupStatusBars(context: vscode.ExtensionContext, logs: Logs) {
     context.subscriptions.push(
         vscode.commands.registerCommand(commands.refreshKicsStatusBar, async () => {
             const standalone = await cx.isStandaloneEnabled(logs);
-            if (!standalone) {
+            // Only visible while a KICS scan or fix is running
+            const isRunning = [messages.kicsAutoScanRunning, messages.kicsFixRunning].includes(kicsStatusBarItem.text);
+            if (!standalone && isRunning) {
                 kicsStatusBarItem.show();
             } else {
                 kicsStatusBarItem.hide();
@@ -390,6 +401,14 @@ async function setupRealtimeScanners(context: vscode.ExtensionContext, logs: Log
     await scannerRegistry.activateAllScanners();
 
     const configListener = configManager.registerConfigChangeListener((section) => {
+        if (section(SEVERITY_THRESHOLD_SETTING)) {
+            scannerRegistry.rescanOpenDocuments().catch((error) => {
+                logs.warn("Failed to rescan after the severity threshold changed.");
+                console.error(error);
+            });
+            return;
+        }
+
         const ossEffected = section(`${constants.getOssRealtimeScanner()}.${constants.activateOssRealtimeScanner}`);
         if (ossEffected) {
             scannerRegistry.getScanner(constants.ossRealtimeScannerEngineName)?.register();
@@ -479,12 +498,21 @@ function setupIgnoredStatusBar(
     ignoredStatusBarItem: vscode.StatusBarItem,
     cxOneAssistProvider: CxOneAssistProvider,
 ) {
+    // Keep the footer count in step with the severity threshold (the Ignored view filters by it too)
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeConfiguration((event) => {
+            if (event.affectsConfiguration(SEVERITY_THRESHOLD_SETTING)) {
+                void updateIgnoredStatusBar();
+            }
+        })
+    );
+
     async function updateIgnoredStatusBar() {
         if (
             (await cx.isValidConfiguration()) &&
             ((await cx.isCxOneAssistEnabled(logs)) || (await cx.isStandaloneEnabled(logs)))
         ) {
-            const count = ignoreFileManager.getIgnoredPackagesCount();
+            const count = ignoreFileManager.getVisibleIgnoredPackagesCount();
             const hasIgnoreFile = ignoreFileManager.hasIgnoreFile();
             if (hasIgnoreFile) {
                 ignoredStatusBarItem.text = `$(circle-slash) ${count}`;

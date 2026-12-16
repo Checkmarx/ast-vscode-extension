@@ -3,10 +3,12 @@ import "../mocks/vscode-mock";
 import { expect } from "chai";
 import * as sinon from "sinon";
 import * as vscode from "vscode";
-import { mockDiagnosticCollection } from "../mocks/vscode-mock";
+import { mockDiagnosticCollection, mock } from "../mocks/vscode-mock";
 import { SecretsScannerService } from "../../realtimeScanners/scanners/secrets/secretsScannerService";
 import { constants } from "../../utils/common/constants";
 import { setExtensionConfig, resetExtensionConfig } from "../../config/extensionConfig";
+import { cx, initialize } from "../../cx";
+import { IgnoreFileManager } from "../../realtimeScanners/common/ignoreFileManager";
 
 describe("SecretsScannerService", () => {
   let service: SecretsScannerService;
@@ -222,6 +224,48 @@ describe("SecretsScannerService", () => {
     it("should be safe to dispose twice", () => {
       service.dispose();
       expect(() => service.dispose()).to.not.throw();
+    });
+  });
+
+  describe("scan with a severity threshold", () => {
+    it("passes the threshold to the CLI but keeps the ignore list based on an unfiltered scan", async () => {
+      initialize({ subscriptions: [] } as any);
+      const ignoreManager = {
+        setScannedFilePath: sandbox.stub(),
+        getIgnoredPackagesCount: sandbox.stub().returns(1),
+        updateTempList: sandbox.stub(),
+        getIgnoredPackagesTempFile: sandbox.stub().returns("/tmp/.checkmarxIgnoredTempList"),
+        removeMissingSecrets: sandbox.stub(),
+        getIgnoredPackagesData: sandbox.stub().returns({}),
+      };
+      sandbox.stub(IgnoreFileManager, "getInstance").returns(ignoreManager as any);
+      sandbox.stub(cx, "isValidConfiguration").resolves(true);
+      sandbox.stub(cx, "isCxOneAssistEnabled").resolves(true);
+      sandbox.stub(cx, "isStandaloneEnabled").resolves(true);
+
+      const allSecrets = [makeSecret({ severity: "Critical" }), makeSecret({ severity: "Low", title: "Low Secret" })];
+      const secretsScanResults = sandbox.stub(cx, "secretsScanResults");
+      // The CLI honours the threshold; an unfiltered call (no threshold) returns every finding
+      secretsScanResults.callsFake((async (_p: string, _i: string, threshold?: string) =>
+        threshold ? allSecrets.filter(s => s.severity === "Critical") : allSecrets) as any);
+      sandbox.stub(mock.workspace, "getConfiguration").callsFake(() => ({ get: () => "High" }) as any);
+
+      sandbox.stub(service as any, "saveFile").returns("/tmp/file.js");
+      sandbox.stub(service as any, "createTempFolder");
+      sandbox.stub(service as any, "deleteTempFile");
+      sandbox.stub(service as any, "applyDecorations");
+      const updateProblems = sandbox.stub(service, "updateProblems");
+
+      const logs: any = { info: sandbox.stub(), warn: sandbox.stub(), error: sandbox.stub(), debug: sandbox.stub() };
+      const document: any = { uri: makeUri("/test/file.js"), getText: () => "const x = 1;" };
+
+      await service.scan(document, logs);
+
+      expect(secretsScanResults.firstCall.args).to.deep.equal(["/tmp/file.js", "/tmp/.checkmarxIgnoredTempList", "High"]);
+      expect(secretsScanResults.secondCall.args).to.deep.equal(["/tmp/file.js", ""]);
+      expect(ignoreManager.removeMissingSecrets.firstCall.args[0]).to.have.length(2);
+      const displayed = (updateProblems.firstCall.args[0] as any[]).map((s: any) => s.severity);
+      expect(displayed).to.deep.equal(["Critical"]);
     });
   });
 });

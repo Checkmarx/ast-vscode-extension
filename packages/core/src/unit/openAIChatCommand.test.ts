@@ -125,6 +125,69 @@ describe("CopilotChatCommand", () => {
     });
   });
 
+  describe("handleKiroIDE", () => {
+    it("should focus, create a session, paste the prompt and press Enter in order", async () => {
+      const clock = sandbox.useFakeTimers();
+      const execute = sandbox.stub(vscode.commands, "executeCommand").resolves();
+      sandbox.stub(vscode.env.clipboard, "readText").resolves("original clipboard");
+      const write = sandbox.stub(vscode.env.clipboard, "writeText").resolves();
+      const paste = sandbox.stub(copilotChatCommand, "pasteCmd" as never);
+      const enter = sandbox.stub(copilotChatCommand, "pressEnter" as never);
+      const prompt = "Fix this finding.\nPreserve the full prompt.";
+
+      const pending = copilotChatCommand["handleKiroIDE"](prompt);
+      await clock.tickAsync(1800);
+      await pending;
+
+      sinon.assert.calledWithExactly(write.firstCall, prompt);
+      sinon.assert.calledWithExactly(execute.firstCall, "kiroAgent.focusChatInput");
+      sinon.assert.calledWithExactly(execute.secondCall, "kiroAgent.newSession");
+      sinon.assert.callOrder(write, execute, paste, enter);
+      sinon.assert.calledOnce(paste);
+      sinon.assert.calledOnce(enter);
+      sinon.assert.calledWithExactly(write.lastCall, "original clipboard");
+    });
+
+    it("should warn and continue the paste flow when focusing fails", async () => {
+      const clock = sandbox.useFakeTimers();
+      const error = new Error("Focus unavailable");
+      const execute = sandbox.stub(vscode.commands, "executeCommand").resolves();
+      execute.withArgs("kiroAgent.focusChatInput").rejects(error);
+      sandbox.stub(vscode.env.clipboard, "readText").resolves("original clipboard");
+      sandbox.stub(vscode.env.clipboard, "writeText").resolves();
+      const paste = sandbox.stub(copilotChatCommand, "pasteCmd" as never);
+      const enter = sandbox.stub(copilotChatCommand, "pressEnter" as never);
+
+      const pending = copilotChatCommand["handleKiroIDE"]("Fix this finding");
+      await clock.tickAsync(1800);
+      await pending;
+
+      sinon.assert.calledWithExactly(mockLogs.warn, `Kiro focus command failed, continuing without it: ${error}`);
+      sinon.assert.calledWithExactly(execute, "kiroAgent.newSession");
+      sinon.assert.calledOnce(paste);
+      sinon.assert.calledOnce(enter);
+    });
+
+    it("should not paste or press Enter when creating the session fails", async () => {
+      const clock = sandbox.useFakeTimers();
+      const error = new Error("Session unavailable");
+      const execute = sandbox.stub(vscode.commands, "executeCommand").resolves();
+      execute.withArgs("kiroAgent.newSession").rejects(error);
+      sandbox.stub(vscode.env.clipboard, "readText").resolves("original clipboard");
+      sandbox.stub(vscode.env.clipboard, "writeText").resolves();
+      const paste = sandbox.stub(copilotChatCommand, "pasteCmd" as never);
+      const enter = sandbox.stub(copilotChatCommand, "pressEnter" as never);
+
+      const pending = copilotChatCommand["handleKiroIDE"]("Fix this finding");
+      await clock.tickAsync(1800);
+      await pending;
+
+      sinon.assert.notCalled(paste);
+      sinon.assert.notCalled(enter);
+      sinon.assert.calledWithExactly(mockLogs.error, `Failed to programmatically paste: ${error}`);
+    });
+  });
+
   describe("registerCopilotChatCommand", () => {
     it("should register copilot chat command", () => {
       copilotChatCommand.registerCopilotChatCommand();

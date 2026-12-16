@@ -26,12 +26,15 @@ interface OAuthConfig {
 
 export class AuthService {
   private static instance: AuthService;
+  private readonly loginEmitter = new vscode.EventEmitter<void>();
+  public readonly onDidLogin = this.loginEmitter.event;
   private server: http.Server | null = null;
   private readonly context: vscode.ExtensionContext;
   private readonly logs: Logs | undefined;
   private constructor(extensionContext: vscode.ExtensionContext, logs?: Logs) {
     this.logs = logs;
     this.context = extensionContext;
+    extensionContext.subscriptions?.push(this.loginEmitter);
     initialize(extensionContext);
   }
 
@@ -194,7 +197,9 @@ export class AuthService {
 
     const { codeVerifier, codeChallenge } = this.generatePKCE();
     const config: OAuthConfig = {
-      clientId: 'ide-integration',
+      // IAM client whose refresh tokens live 45 days (ide-integration's expire after hours).
+      // The CLI reads this client from the token's azp claim when exchanging it.
+      clientId: 'cx-mcp-client',
       authEndpoint: `${baseUri}/auth/realms/${tenant}/protocol/openid-connect/auth`,
       tokenEndpoint: `${baseUri}/auth/realms/${tenant}/protocol/openid-connect/token`,
       redirectUri: `http://localhost:${port}/checkmarx1/callback`,
@@ -394,6 +399,7 @@ export class AuthService {
         await vscode.commands.executeCommand(commands.refreshTree);
       }
       await vscode.commands.executeCommand(commands.updateCxOneAssist);
+      this.loginEmitter.fire();
     }
 
   }
