@@ -10,7 +10,7 @@ import path from "path";
 import CxSecretsResult from "@checkmarx/ast-cli-javascript-wrapper/dist/main/secrets/CxSecrets";
 import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/dist/main/oss/CxRealtimeEngineStatus";
 import { cx } from "../../../cx";
-import { logScanResults } from "../common";
+import { logScanFailure, logScanResults } from "../common";
 import { ThemeUtils } from "../../../utils/themeUtils";
 import { getSeverityThreshold, isVisibleForThreshold } from "../../../utils/severityThreshold";
 
@@ -136,7 +136,7 @@ export class SecretsScannerService extends BaseScannerService {
 				}
 			});
 
-			logScanResults("secrets", fullScanResults);
+			logScanResults(constants.secretsScannerEngineName, fullScanResults.map(r => r.severity), filePath);
 
 			Object.entries(ignoredData).forEach(([, entry]) => {
         // Hide the ignored gutter for entries below the current severity threshold; the entry stays in the ignore file
@@ -180,6 +180,7 @@ export class SecretsScannerService extends BaseScannerService {
 			console.error(error);
 			this.markScanFailed(document.uri);
 			logs.error(this.config.errorMessage + `: ${error}`);
+			logScanFailure(constants.secretsScannerEngineName, error, filePath);
 			this.storeAndApplyResults(
 				filePath,
 				document.uri,

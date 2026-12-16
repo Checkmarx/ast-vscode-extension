@@ -461,7 +461,7 @@ export function findAndIgnoreMatchingPackages(
   item: HoverData,
   scanner: OssScannerService,
   manager: IgnoreFileManager
-): Set<string> {
+): { affected: Set<string>; count: number } {
   const affected = new Set<string>();
   const packageKey = `${item.packageManager}:${item.packageName}:${item.version}`;
 
@@ -488,7 +488,7 @@ export function findAndIgnoreMatchingPackages(
     });
   }
 
-  return affected;
+  return { affected, count: matchingData?.length ?? 0 };
 }
 
 function buildPackageToDataMap(scanner: OssScannerService): Map<string, HoverData[]> {
@@ -564,7 +564,7 @@ export async function findAndIgnoreMatchingContainersInWorkspace(
   scanner: ContainersScannerService,
   manager: IgnoreFileManager,
   logs: Logs
-): Promise<Set<string>> {
+): Promise<{ affected: Set<string>; count: number }> {
   const affected = new Set<string>();
 
   await scanAllContainerFilesInWorkspace(scanner, logs);
@@ -592,7 +592,7 @@ export async function findAndIgnoreMatchingContainersInWorkspace(
     });
   }
 
-  return affected;
+  return { affected, count: matchingData?.length ?? 0 };
 }
 
 

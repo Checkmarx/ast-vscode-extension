@@ -13,7 +13,7 @@ import fs from "fs";
 import { minimatch } from "minimatch";
 import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/dist/main/oss/CxRealtimeEngineStatus";
 import { IgnoreFileManager } from "../../common/ignoreFileManager";
-import { logScanResults } from "../common";
+import { logScanFailure, logScanResults } from "../common";
 import { ThemeUtils } from "../../../utils/themeUtils";
 import { getSeverityThreshold, isVisibleForThreshold } from "../../../utils/severityThreshold";
 
@@ -159,7 +159,7 @@ export class IacScannerService extends BaseScannerService {
 			}
 			const fullScanResults = unfilteredScanResults;
 
-			logScanResults("iac", fullScanResults);
+			logScanResults(constants.iacRealtimeScannerEngineName, fullScanResults.map(r => r.severity), filePath);
 
 			ignoreManager.removeMissingIac(unfilteredScanResults, filePath);
 
@@ -234,6 +234,7 @@ export class IacScannerService extends BaseScannerService {
 			this.applyDecorations(document.uri);
 
 		} catch (error) {
+			logScanFailure(constants.iacRealtimeScannerEngineName, error, filePath);
 			this.storeAndApplyResults(
 				filePath,
 				document.uri,
