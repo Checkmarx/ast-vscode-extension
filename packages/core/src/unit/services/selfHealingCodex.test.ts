@@ -117,7 +117,7 @@ describe("Checkmarx Self-Healing for Codex", () => {
 			expect(pluginNeededFor(["claude", "codex"])).to.include("Claude Code and Codex");
 			expect(assistantNotInstalledMessage("codex")).to.equal("Codex is not installed. Install it to use Checkmarx Self-Healing with it.");
 			expect(selfHealingMessages.installAssistant).to.include("Codex");
-			expect(selfHealingMessages.pluginInstalledCodex).to.include("/hooks");
+			expect(selfHealingMessages.pluginInstalledCodex).to.include("Settings -> Hooks");
 		});
 	});
 
