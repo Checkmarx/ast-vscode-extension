@@ -8,9 +8,6 @@ import { commands } from "../utils/common/commandBuilder";
 import { isCopilotInstalled, isClaudeInstalled, isCodexInstalled } from "../utils/aiAssistantUtil";
 import { Logs } from "../models/logs";
 import { DOC_LINKS } from "../constants/documentation";
-import { emitTelemetry } from "./telemetryService";
-import { TELEMETRY_TYPE } from "../models/telemetryEvent";
-import { getIdeInfo } from "../utils/ideInfo";
 import {
 	getIdeOnboardingConfigKeys,
 	isSelfHealingEnabled,
@@ -1502,20 +1499,6 @@ async function syncAuthFromSecrets(context: vscode.ExtensionContext, logs: Logs)
 	syncIdeOnboardingProperties(logs);
 }
 
-function sendSelfHealingTelemetry(enabled: boolean): void {
-	try {
-		// Same values as before the analytics change; aiProvider keeps the IDE-based value.
-		emitTelemetry({
-			type: TELEMETRY_TYPE.settings,
-			subType: enabled ? "selfHealingEnabled" : "selfHealingDisabled",
-			aiProvider: getIdeInfo().nativeAiProvider ?? constants.vsCodeAgent,
-			status: "success",
-		});
-	} catch {
-		// Telemetry is best effort
-	}
-}
-
 /**
  * Registers the install command, the settings listener and the plugin file watchers
  * (~/.copilot/config.json, ~/.vscode/agent-plugins/installed.json, <user-data>/agentPlugins/cache.json),
@@ -1591,11 +1574,10 @@ async function onSelfHealingCheckboxChanged(context: vscode.ExtensionContext, lo
 			return;
 		}
 		syncIdeOnboardingProperties(logs);
-		sendSelfHealingTelemetry(enabled);
 		if (enabled) {
-			// Checking the box first catches an unsupported assistant (Codex), without the plugin ready message.
+			// Checking the box first catches an unsupported assistant, without the plugin ready message.
 			await onSelfHealingTurnedOn(context, logs, undefined, false);
-			// Codex turns the box off again: do not arm (or show) the install prompt for a disabled feature.
+			// An unsupported assistant turns the box off again: do not arm (or show) the install prompt for a disabled feature.
 			promptArmed = isSelfHealingEnabled();
 			if (promptArmed) {
 				// At most one install popup per session: no assistant installed, or the plugin missing for the selected one.
