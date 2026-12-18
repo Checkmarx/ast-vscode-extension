@@ -203,6 +203,10 @@ export const constants = {
   devinAgent: "Devin",
   devinNextAgent: "Devin - Next",
   kiroAgent: "Kiro",
+  // Max time to wait for a simulated paste/Enter keystroke helper process to finish.
+  keystrokeProcessTimeoutMs: 10000,
+  // Grace period after each kill attempt while confirming a timed-out keystroke helper has exited.
+  keystrokeProcessKillGraceMs: 2000,
   claudeAgent: "Claude",
   cxOne: "checkmarxOne",
   additionalParams: "additionalParams",
