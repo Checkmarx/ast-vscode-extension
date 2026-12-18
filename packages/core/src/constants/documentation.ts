@@ -6,6 +6,6 @@ export const DOC_LINKS = {
 	copilotCliPluginUrl: "https://docs.checkmarx.com/en/34965-766857-copilot-cli-plugin.html",
 	claudePluginUrl: "https://docs.checkmarx.com/en/34965-754453-claude-code-cli-plugin.html",
 	// TODO: replace with the Codex plugin page on docs.checkmarx.com once it is published
-	codexPluginUrl: "https://github.com/Checkmarx/cx-agentic-ai",
+	codexPluginUrl: "https://docs.checkmarx.com/en/34965-783284-codex-cli-plugin.html",
 	feedback: "https://github.com/Checkmarx/ast-vscode-extension/issues/new/choose"
 };
