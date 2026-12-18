@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { Logs } from "../models/logs";
 import { commands } from "../utils/common/commandBuilder";
 import { constants, Platform } from "../utils/common/constants";
-import { spawn } from "child_process";
+import { spawn, ChildProcess } from "child_process";
 import {
     isIDE,
     isSecretsHoverData,
@@ -40,6 +40,9 @@ import { AI_PROVIDER_CLAUDE, AI_PROVIDER_CODEX, TELEMETRY_CLICK_SUB_TYPE, toAiPr
 import { emitHoverClickEvent, emitRemediationEvent } from "./hoverItemTelemetry";
 
 
+// Internal delivery failures that must be logged without customer-facing notifications.
+class ChatDeliveryBlockedError extends Error {}
+
 export class CopilotChatCommand {
     context: vscode.ExtensionContext;
     logs: Logs;
@@ -55,6 +58,11 @@ export class CopilotChatCommand {
     private newSelectedChatOpenWithQueryCommand: string = '';
     private selectedChatclipboardPasteActionCommand: string = '';
     private claudeExtensionActivated: boolean = false;
+    private chatOperationQueue: Promise<void> = Promise.resolve();
+    // Keystroke helpers that timed out and could not be confirmed stopped. While any remain,
+    // chat delivery is blocked: such a helper could still send a late paste or Enter.
+    // Entries are removed only when the helper's exit is observed; a reload creates a new instance.
+    private unconfirmedKeystrokeHelpers = new Set<ChildProcess>();
 
 
     constructor(
@@ -75,18 +83,101 @@ export class CopilotChatCommand {
         this.containersScanner = containersScanner;
     }
 
-    private pressEnterWindows() {
+    /**
+     * Runs a keystroke helper process and resolves only once it has exited, so callers
+     * know the keystroke was delivered. The helpers (PowerShell / osascript) take a variable
+     * time to start; without waiting, the clipboard could be restored before Ctrl+V fired,
+     * pasting the user's previous clipboard instead of the prompt. A helper that does not
+     * finish in time is killed so it cannot send a late keystroke. If it cannot be confirmed
+     * stopped, the call still fails (so the caller is not left pending), but the helper is
+     * recorded and chat delivery stays blocked until its exit is observed.
+     */
+    private runKeystrokeProcess(command: string, args: string[], options: { windowsHide?: boolean } = {}): Promise<void> {
+        return new Promise<void>((resolve, reject) => {
+            let settled = false;
+            let timedOut = false;
+            let graceTimer: ReturnType<typeof setTimeout> | undefined;
+            const finish = (error?: Error) => {
+                if (settled) { return; }
+                settled = true;
+                clearTimeout(timer);
+                if (graceTimer) { clearTimeout(graceTimer); }
+                if (error) { reject(error); } else { resolve(); }
+            };
+            const tryKill = (signal?: NodeJS.Signals): boolean => {
+                try { return child.kill(signal); } catch { return false; }
+            };
+
+            const child = spawn(command, args, options);
+            const timer = setTimeout(() => {
+                // Do not settle until the helper is confirmed gone: settling releases the chat
+                // queue, and a still-running helper could send a late paste/Enter into the next request.
+                timedOut = true;
+                this.logs.warn(`${command} keystroke helper did not finish within ${constants.keystrokeProcessTimeoutMs}ms, stopping it`);
+                const killSent = tryKill();
+                graceTimer = setTimeout(() => {
+                    this.logs.warn(`${command} keystroke helper still running after ${killSent ? 'kill' : 'failed kill'}, forcing SIGKILL`);
+                    tryKill('SIGKILL');
+                    graceTimer = setTimeout(() => {
+                        // Report the failure now, but keep chat delivery blocked until the exit is seen.
+                        this.unconfirmedKeystrokeHelpers.add(child);
+                        this.logs.error(`${command} keystroke helper (pid ${child.pid}) could not be confirmed stopped; blocking chat requests until it exits`);
+                        finish(new ChatDeliveryBlockedError(`${command} keystroke timed out and its helper could not be confirmed stopped`));
+                    }, constants.keystrokeProcessKillGraceMs);
+                }, constants.keystrokeProcessKillGraceMs);
+            }, constants.keystrokeProcessTimeoutMs);
+
+            child.on('error', (err) => {
+                // After a timeout, errors (e.g. a failed kill) are not proof the helper stopped; wait for exit.
+                if (!timedOut) { finish(err); }
+            });
+            child.on('exit', (code) => {
+                if (this.unconfirmedKeystrokeHelpers.delete(child)) {
+                    this.logs.info(`${command} keystroke helper (pid ${child.pid}) has exited; chat requests are unblocked`);
+                }
+                if (timedOut) {
+                    finish(new Error(`${command} keystroke timed out after ${constants.keystrokeProcessTimeoutMs}ms and was stopped`));
+                } else if (code === 0) {
+                    finish();
+                } else {
+                    finish(new Error(`${command} keystroke exited with code ${code}`));
+                }
+            });
+        });
+    }
+
+    /**
+     * Runs chat operations one at a time. The paste-based flows share the system clipboard and
+     * the chat input, so overlapping clicks could otherwise paste another request's prompt or
+     * the restored clipboard, and save another request's prompt as the "original" clipboard.
+     * The blocked-state check runs when a request reaches the front of the queue, so requests
+     * queued behind a request whose helper could not be stopped are skipped before they touch
+     * the clipboard or open a chat.
+     */
+    private runSerialized<T>(operation: () => Promise<T>, blockedResult: T): Promise<T> {
+        const result = this.chatOperationQueue.then(() => {
+            if (this.unconfirmedKeystrokeHelpers.size > 0) {
+                this.logs.warn(`Chat request blocked: ${this.unconfirmedKeystrokeHelpers.size} keystroke helper(s) not confirmed stopped`);
+                return blockedResult;
+            }
+            return operation();
+        });
+        this.chatOperationQueue = result.then(() => undefined, () => undefined);
+        return result;
+    }
+
+    private pressEnterWindows(): Promise<void> {
         const script = `
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
         `;
 
-        spawn('powershell', ['-Command', script], { windowsHide: true });
+        return this.runKeystrokeProcess('powershell', ['-NoProfile', '-Command', script], { windowsHide: true });
     }
 
-    private pressEnterMac() {
+    private pressEnterMac(): Promise<void> {
         const script = `tell application "System Events" to key code 36`;
-        spawn('osascript', ['-e', script]);
+        return this.runKeystrokeProcess('osascript', ['-e', script]);
     }
 
     private async pressEnter(): Promise<void> {
@@ -110,18 +201,18 @@ export class CopilotChatCommand {
     }
 
 
-    private pasteCmdWindows() {
+    private pasteCmdWindows(): Promise<void> {
         const script = `
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.SendKeys]::SendWait("^v")
         `;
 
-        spawn('powershell', ['-Command', script], { windowsHide: true });
+        return this.runKeystrokeProcess('powershell', ['-NoProfile', '-Command', script], { windowsHide: true });
     }
 
-    private pasteCmdMac() {
+    private pasteCmdMac(): Promise<void> {
         const script = `tell application "System Events" to keystroke "v" using command down`;
-        spawn('osascript', ['-e', script]);
+        return this.runKeystrokeProcess('osascript', ['-e', script]);
     }
 
     private async pasteCmd(): Promise<void> {
@@ -287,10 +378,22 @@ export class CopilotChatCommand {
     }
 
     /**
-     * Sends the prompt to the AI assistant that applies in this IDE.
-     * Returns the assistant actually used (for telemetry), or null when none was available.
+     * Sends the prompt to the AI assistant that applies in this IDE, one request at a time.
+     * Returns the assistant actually used (for telemetry), or null when none was available
+     * or delivery was skipped because a keystroke helper could not be confirmed stopped.
      */
-    private async openChatWithPrompt(question: string, fileContext?: { filePath?: string; line?: number }, isRemediationFlow: boolean = true): Promise<string | null> {
+    private openChatWithPrompt(question: string, fileContext?: { filePath?: string; line?: number }, isRemediationFlow: boolean = true): Promise<string | null> {
+        return this.runSerialized(() => this.openChatWithPromptNow(question, fileContext, isRemediationFlow), null)
+            .catch(error => {
+                if (error instanceof ChatDeliveryBlockedError) {
+                    this.logs.error(`Chat delivery skipped: ${error.message}`);
+                    return null;
+                }
+                throw error;
+            });
+    }
+
+    private async openChatWithPromptNow(question: string, fileContext?: { filePath?: string; line?: number }, isRemediationFlow: boolean = true): Promise<string | null> {
 
         const isNonVsCodeIde = isIDE(constants.cursorAgent)
             || isIDE(constants.windsurfAgent)
