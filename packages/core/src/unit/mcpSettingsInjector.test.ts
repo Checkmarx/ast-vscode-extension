@@ -659,6 +659,7 @@ describe("MCP Settings Injector", () => {
       const entry = writtenAntigravityEntry(constants.getAntigravityMcpServerName());
       expect(entry.serverUrl).to.match(/\/api\/security-mcp\/mcp\/[^/]+$/);
       expect(entry).to.not.have.property("url");
+      expect(entry.oauth).to.deep.equal({ clientId: "cx-mcp-client" });
     });
 
     it("Token Based: writes serverUrl and the Antigravity cx-origin header", async () => {

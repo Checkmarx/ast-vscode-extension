@@ -359,7 +359,10 @@ function getOAuthMcpTemplateForIde(url: string): { servers?: Record<string, any>
 		return {
 			mcpServers: {
 				[constants.getAntigravityMcpServerName()]: {
-					serverUrl: url
+					serverUrl: url,
+					oauth: {
+						clientId: "cx-mcp-client"
+					}
 				}
 			}
 		};
