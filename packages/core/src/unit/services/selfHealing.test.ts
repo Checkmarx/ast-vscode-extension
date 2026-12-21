@@ -35,6 +35,9 @@ import {
   setPluginDetectedForTests,
   SelfHealingPromptState,
   setCopilotCliDeps,
+  setClaudeCliDeps,
+  getClaudeInstalledPluginsPath,
+  getClaudeSettingsPath,
   stripJsonComments,
 } from "../../services/selfHealing";
 import { pathToFileURL } from "url";
@@ -94,6 +97,8 @@ describe("Checkmarx Self-Healing", () => {
     resetSelfHealingSessionState();
     // Never run the real Copilot CLI from the tests
     setCopilotCliDeps({ find: () => undefined, run: () => Promise.resolve({ ok: false, output: "not in tests" }) });
+    // ... nor the real Claude Code CLI
+    setClaudeCliDeps({ find: () => undefined, run: () => Promise.resolve({ ok: false, output: "not in tests" }) });
     setExtensionConfig({
       extensionId: "cx-dev-assist",
       commandPrefix: "cx-dev-assist",
@@ -106,6 +111,7 @@ describe("Checkmarx Self-Healing", () => {
   afterEach(() => {
     sandbox.restore();
     setCopilotCliDeps();
+    setClaudeCliDeps();
     osAny.homedir = originalHomedir;
     resetExtensionConfig();
     fs.rmSync(homeDir, { recursive: true, force: true });
@@ -354,6 +360,8 @@ describe("Checkmarx Self-Healing", () => {
           getVsCodeInstalledPluginsPath(homeDir),
           path.join(path.resolve(userDataDir), "User", "agent-plugins", "installed.json"),
           getVsCodeAgentPluginsCachePath(path.resolve(userDataDir)),
+          getClaudeInstalledPluginsPath(homeDir),
+          getClaudeSettingsPath(homeDir),
         ]);
       });
     });
@@ -625,22 +633,30 @@ describe("Checkmarx Self-Healing", () => {
       selfHealingEnabled: true,
       copilotInstalled: true,
       pluginInstalled: true,
-      dismissed: false,
       shownThisSession: false,
     };
 
-    it("asks to install Copilot when Copilot is missing", () => {
-      expect(decideSelfHealingPrompt({ ...base, copilotInstalled: false, pluginInstalled: false })).to.equal("installCopilot");
+    it("asks to install an assistant when neither Copilot nor Claude Code is installed", () => {
+      expect(decideSelfHealingPrompt({ ...base, copilotInstalled: false, pluginInstalled: false })).to.equal("installAssistant");
+      expect(decideSelfHealingPrompt({ ...base, copilotInstalled: false, claudeInstalled: false, pluginInstalled: false })).to.equal("installAssistant");
+    });
+
+    it("shows nothing when Claude Code is installed with the plugin, even without Copilot", () => {
+      expect(decideSelfHealingPrompt({ ...base, copilotInstalled: false, claudeInstalled: true })).to.equal(undefined);
+    });
+
+    it("asks to install the plugin when an assistant is installed but the plugin is not", () => {
+      expect(decideSelfHealingPrompt({ ...base, pluginInstalled: false })).to.equal("installPlugin");
+      expect(decideSelfHealingPrompt({ ...base, copilotInstalled: false, claudeInstalled: true, pluginInstalled: false })).to.equal("installPlugin");
     });
 
     it("shows nothing when everything is installed", () => {
       expect(decideSelfHealingPrompt(base)).to.equal(undefined);
     });
 
-    it("shows nothing when Self-Healing is off, dismissed or already shown", () => {
+    it("shows nothing when Self-Healing is off or the popup was already shown", () => {
       const missing = { ...base, copilotInstalled: false };
       expect(decideSelfHealingPrompt({ ...missing, selfHealingEnabled: false })).to.equal(undefined);
-      expect(decideSelfHealingPrompt({ ...missing, dismissed: true })).to.equal(undefined);
       expect(decideSelfHealingPrompt({ ...missing, shownThisSession: true })).to.equal(undefined);
     });
   });
@@ -665,33 +681,19 @@ describe("Checkmarx Self-Healing", () => {
       sandbox.stub(mock.extensions, "getExtension").returns(undefined);
     });
 
-    it("shows the Copilot message at most once per session", async () => {
+    it("shows the install-an-assistant message at most once per session", async () => {
       sandbox.stub(mock.workspace, "getConfiguration").callsFake(() => ({
         get: (key: string, def?: unknown) => (key === "Enable Self-Healing" ? true : def),
       }) as any);
       const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined);
-      expect(await maybeShowSelfHealingPrompt(context)).to.equal("installCopilot");
+      expect(await maybeShowSelfHealingPrompt(context)).to.equal("installAssistant");
       expect(await maybeShowSelfHealingPrompt(context)).to.equal(undefined);
       expect(show.calledOnce).to.equal(true);
       expect(show.firstCall.args).to.deep.equal([
-        selfHealingMessages.installCopilot,
+        selfHealingMessages.installAssistant,
         selfHealingMessages.installCopilotButton,
-        selfHealingMessages.dontShowAgainButton,
+        selfHealingMessages.installClaudeButton,
       ]);
-    });
-
-    it("stores Don't show again per extension and then stays silent", async () => {
-      sandbox.stub(mock.workspace, "getConfiguration").callsFake(() => ({
-        get: (key: string, def?: unknown) => (key === "Enable Self-Healing" ? true : def),
-      }) as any);
-      sandbox.stub(mock.window, "showInformationMessage").resolves(selfHealingMessages.dontShowAgainButton as any);
-      await maybeShowSelfHealingPrompt(context);
-      await new Promise(resolve => setImmediate(resolve));
-      expect(globalState[constants.getSelfHealingDontShowAgainKey()]).to.equal(true);
-      expect(constants.getSelfHealingDontShowAgainKey()).to.equal("selfHealingPromptDismissedDevAssist");
-
-      resetSelfHealingSessionState();
-      expect(await maybeShowSelfHealingPrompt(context)).to.equal(undefined);
     });
 
     it("stays silent when Self-Healing is off", async () => {
@@ -726,7 +728,8 @@ describe("Checkmarx Self-Healing", () => {
         registerSelfHealing(context, logs);
         await onSelfHealingPostAuth(context, logs);
         expect(fs.existsSync(path.join(homeDir, ".checkmarx", "cx-onboarding-ide.properties"))).to.equal(false);
-        expect(context.subscriptions.length).to.equal(1);
+        // the install command, plus a listener that only explains the editor is unsupported
+        expect(context.subscriptions.length).to.equal(2);
         const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
         await getRegisteredCommandCallback("cx-dev-assist.installCxDevAssistPlugin")();
         expect((show.firstCall.args as any[])[0]).to.equal(selfHealingMessages.vsCodeOnly);
@@ -781,6 +784,38 @@ describe("Checkmarx Self-Healing", () => {
         for (const key of ["asca", "sca", "secret", "kics", "containers"]) {
           expect(content).to.contain(`cx_${key}_scanner_enabled=false`);
         }
+      } finally {
+        context.subscriptions.forEach((d: { dispose: () => void }) => d.dispose());
+      }
+    });
+
+    it("checking the box while logged in shows one install popup, never the plugin ready message", async () => {
+      // No assistant extension installed here, so the one-per-session install prompt is the only message.
+      let checked = false;
+      sandbox.stub(mock.workspace, "getConfiguration").callsFake(() => ({
+        get: (key: string, def?: unknown) => (key === constants.activateSelfHealing ? checked : def),
+        update: (_key: string, value: boolean) => {
+          checked = value;
+          return Promise.resolve();
+        },
+      }) as any);
+      let onConfig: ((event: { affectsConfiguration: (key: string) => boolean }) => void) | undefined;
+      sandbox.stub(mock.workspace as any, "onDidChangeConfiguration").callsFake((listener: typeof onConfig) => {
+        onConfig = listener;
+        return { dispose: () => undefined };
+      });
+      const context = makeContext("token");
+      const logs: any = { info: sandbox.stub(), warn: sandbox.stub(), error: sandbox.stub() };
+      const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
+      registerSelfHealing(context, logs);
+      try {
+        await flush();
+        checked = true;
+        onConfig?.({ affectsConfiguration: (key: string) => key.endsWith(constants.activateSelfHealing) });
+        await flush();
+        expect(checked).to.equal(true);
+        expect(show.callCount).to.equal(1);
+        expect((show.firstCall.args as any[])[0]).to.equal(selfHealingMessages.installAssistant);
       } finally {
         context.subscriptions.forEach((d: { dispose: () => void }) => d.dispose());
       }
