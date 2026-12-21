@@ -9,8 +9,9 @@ import CxAsca from "@checkmarx/ast-cli-javascript-wrapper/dist/main/asca/CxAsca"
 import { cx } from "../../../cx";
 import fs from "fs";
 import { IgnoreFileManager } from "../../common/ignoreFileManager";
-import { logScanResults } from "../common";
+import { logScanFailure, logScanResults } from "../common";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { getSeverityThreshold } from "../../../utils/severityThreshold";
 
 export class AscaScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -75,11 +76,15 @@ export class AscaScannerService extends BaseScannerService {
 		return constants.ascaSupportedExtensions.includes(fileExtension);
 	}
 
-	public async scan(document: vscode.TextDocument, logs: Logs): Promise<void> {
-		if (!(await cx.isValidConfiguration() && (await cx.isCxOneAssistEnabled(logs) || await cx.isStandaloneEnabled(logs)))) {
-			return;
+	protected getSkipReason(document: vscode.TextDocument): string | undefined {
+		if (this.shouldScanFile(document)) {
+			return undefined;
 		}
+		const ext = path.extname(document.uri.fsPath).toLowerCase();
+		return ext ? `${ext} files are not supported` : "files without an extension are not supported";
+	}
 
+	protected async doScan(document: vscode.TextDocument, logs: Logs): Promise<void> {
 		if (!this.shouldScanFile(document)) {
 			return;
 		}
@@ -102,29 +107,40 @@ export class AscaScannerService extends BaseScannerService {
 			const ignoreManager = IgnoreFileManager.getInstance();
 			ignoreManager.setScannedFilePath(filePath, tempFilePath);
 
-			const fullScanResults = await cx.scanAsca(tempFilePath, "");
+			// The CLI returns only the findings at or above the severity threshold
+			const fullScanResults = await cx.scanAsca(tempFilePath, "", getSeverityThreshold());
 
 			if (fullScanResults.error) {
 				logs.warn("ASCA Warning: " + (fullScanResults.error.description ?? fullScanResults.error));
+				logScanFailure(constants.ascaRealtimeScannerEngineName, fullScanResults.error.description ?? fullScanResults.error, filePath);
 				return;
 			}
 
+			// The ignore list is maintained against an unfiltered scan so entries below the threshold are never removed
+			let ignoreCheckDetails = fullScanResults.scanDetails;
 			if (ignoreManager.getIgnoredPackagesCount() > 0) {
-				ignoreManager.removeMissingAsca(fullScanResults.scanDetails, filePath);
+				const unfilteredScanResults = await cx.scanAsca(tempFilePath, "");
+				ignoreCheckDetails = unfilteredScanResults.error ? undefined : unfilteredScanResults.scanDetails;
+			}
+
+			if (ignoreCheckDetails && ignoreManager.getIgnoredPackagesCount() > 0) {
+				ignoreManager.removeMissingAsca(ignoreCheckDetails, filePath);
 			}
 			// Pass full results to updateProblems for proper ignored handling
 			this.updateProblems<CxAsca>(fullScanResults, document.uri);
 
-			if (ignoreManager.getIgnoredPackagesCount() > 0) {
-				this.cleanupIgnoredEntries(fullScanResults.scanDetails, filePath);
+			if (ignoreCheckDetails && ignoreManager.getIgnoredPackagesCount() > 0) {
+				this.cleanupIgnoredEntries(ignoreCheckDetails, filePath);
 			}
 
-			logScanResults("asca", fullScanResults.scanDetails);
+			logScanResults(constants.ascaRealtimeScannerEngineName, (fullScanResults.scanDetails ?? []).map(r => r.severity), filePath);
 
 			logs.info(`${fullScanResults.scanDetails.length} security best practice violations were found in ${filePath} (${fullScanResults.scanDetails.filter(r => !this.isAscaResultIgnored(r, filePath)).length} active, ${fullScanResults.scanDetails.filter(r => this.isAscaResultIgnored(r, filePath)).length} ignored)`);
 		} catch (error) {
 			console.error(error);
+			this.markScanFailed(document.uri);
 			logs.error(this.config.errorMessage + `: ${error}`);
+			logScanFailure(constants.ascaRealtimeScannerEngineName, error, filePath);
 			this.clearScanData(document.uri);
 			this.applyDecorations(document.uri);
 		} finally {
@@ -389,6 +405,15 @@ export class AscaScannerService extends BaseScannerService {
 		this.decorationsMap.ignored.set(filePath, ignoredDecorations);
 
 		this.applyDecorations(uri);
+	}
+
+	/** Clears all results and decorations for this scanner; only used when the severity threshold changes. */
+	public clearAllScanState(): void {
+	  this.diagnosticCollection.clear();
+	  this.diagnosticsMap.clear();
+	  this.ascaHoverData.clear();
+	  Object.values(this.decorationsMap).forEach(map => map.clear());
+	  vscode.window.visibleTextEditors.forEach(editor => this.applyDecorations(editor.document.uri));
 	}
 
 	public async clearProblems(): Promise<void> {

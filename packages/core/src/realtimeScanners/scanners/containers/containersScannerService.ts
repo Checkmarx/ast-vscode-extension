@@ -13,6 +13,8 @@ import { minimatch } from "minimatch";
 import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/dist/main/containersRealtime/CxRealtimeEngineStatus";
 import { IgnoreFileManager } from "../../common/ignoreFileManager";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { logScanFailure, logScanResults } from "../common";
+import { getSeverityThreshold, isVisibleForThreshold } from "../../../utils/severityThreshold";
 
 export class ContainersScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -135,11 +137,13 @@ export class ContainersScannerService extends BaseScannerService {
 		return { tempFilePath: fullTargetPath, tempSubFolder: helmFolder };
 	}
 
-	public async scan(document: vscode.TextDocument, logs: Logs): Promise<void> {
-		if (!(await cx.isValidConfiguration() && (await cx.isCxOneAssistEnabled(logs) || await cx.isStandaloneEnabled(logs)))) {
-			return;
-		}
+	protected getSkipReason(document: vscode.TextDocument): string | undefined {
+		return this.shouldScanFile(document)
+			? undefined
+			: "not a Dockerfile, docker-compose or Helm file";
+	}
 
+	protected async doScan(document: vscode.TextDocument, logs: Logs): Promise<void> {
 		if (!this.shouldScanFile(document)) {
 			return;
 		}
@@ -173,16 +177,22 @@ export class ContainersScannerService extends BaseScannerService {
 			const ignoreManager = IgnoreFileManager.getInstance();
 			ignoreManager.setScannedFilePath(filePath, tempFilePath);
 
-			const unfiltered = await cx.scanContainers(tempFilePath, "");
-			this.lastFullScanResults = unfiltered as CxContainerRealtimeResult[];
+			// The CLI returns only the findings at or above the severity threshold; the ignore list is maintained
+			// against an unfiltered scan so entries below the threshold are never removed
+			const unfiltered = await cx.scanContainers(tempFilePath, "") as CxContainerRealtimeResult[];
+			this.lastFullScanResults = unfiltered;
 
 			const ignoredPackagesFile = ignoreManager.getIgnoredPackagesCount() > 0
 				? ignoreManager.getIgnoredPackagesTempFile()
 				: undefined;
-			const scanResults = await cx.scanContainers(tempFilePath, ignoredPackagesFile || "");
+			const scanResults = await cx.scanContainers(tempFilePath, ignoredPackagesFile || "", getSeverityThreshold());
 
-			this.updateProblems(scanResults, document.uri, this.lastFullScanResults);
+			this.updateProblems(scanResults, document.uri, unfiltered);
+
+			const allImages = Array.isArray(unfiltered) ? unfiltered : [];
+			logScanResults(constants.containersRealtimeScannerEngineName, allImages.map(i => i.status), filePath);
 		} catch (error) {
+			logScanFailure(constants.containersRealtimeScannerEngineName, error, filePath);
 			this.storeAndApplyResults(
 				filePath,
 				document.uri,
@@ -202,6 +212,7 @@ export class ContainersScannerService extends BaseScannerService {
 				[]
 			);
 			console.error(error);
+			this.markScanFailed(document.uri);
 			logs.error(this.config.errorMessage + `: ${error.message}`);
 		} finally {
 			if (tempSubFolder) {
@@ -378,6 +389,8 @@ export class ContainersScannerService extends BaseScannerService {
 		});
 
 		Object.entries(ignoredData).forEach(([, entry]) => {
+        // Hide the ignored gutter for entries below the current severity threshold; the entry stays in the ignore file
+        if (!isVisibleForThreshold(entry.severity, getSeverityThreshold())) { return; }
 			if (entry.type !== constants.containersRealtimeScannerEngineName) { return; }
 			const fileEntry = this.findActiveFileEntry(entry, relativePath);
 			if (!fileEntry) { return; }
@@ -590,6 +603,16 @@ export class ContainersScannerService extends BaseScannerService {
 			const vscodeUri = vscode.Uri.file(filePath);
 			this.diagnosticCollection.set(vscodeUri, diagnostics);
 		});
+	}
+
+	/** Clears all results and decorations for this scanner; only used when the severity threshold changes. */
+	public clearAllScanState(): void {
+	  this.diagnosticCollection.clear();
+	  this.diagnosticsMap.clear();
+	  this.containersHoverData.clear();
+	  this.lastFullScanResults = [];
+	  Object.values(this.decorationsMap).forEach(map => map.clear());
+	  vscode.window.visibleTextEditors.forEach(editor => this.applyDecorations(editor.document.uri));
 	}
 
 	public async clearProblems(): Promise<void> {

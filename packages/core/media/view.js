@@ -231,9 +231,74 @@
 	}
 
 
+	const ALLOWED_TAGS = new Set(['A', 'B', 'BR', 'CODE', 'EM', 'I', 'LI', 'OL', 'P', 'PRE', 'SPAN', 'STRONG', 'UL']);
+	const ALLOWED_ATTRS = { A: ['href'] };
+
+	/**
+	 * Allowlist HTML sanitizer. Parsing with DOMParser is inert (no script execution).
+	 * Disallowed elements are removed; only http(s) links keep their href.
+	 * @param {unknown} html
+	 * @returns {string}
+	 */
+	function sanitizeHtml(html) {
+		if (typeof html !== 'string') {
+			return '';
+		}
+		const doc = new DOMParser().parseFromString(html, 'text/html');
+		const clean = (node) => {
+			Array.from(node.childNodes).forEach(child => {
+				if (child.nodeType === Node.TEXT_NODE) {
+					return;
+				}
+				if (child.nodeType !== Node.ELEMENT_NODE || !ALLOWED_TAGS.has(child.tagName)) {
+					child.remove();
+					return;
+				}
+				const allowed = ALLOWED_ATTRS[child.tagName] || [];
+				Array.from(child.attributes).forEach(attr => {
+					if (!allowed.includes(attr.name)) {
+						child.removeAttribute(attr.name);
+					}
+				});
+				if (child.tagName === 'A') {
+					const href = child.getAttribute('href') || '';
+					if (!/^https?:\/\//i.test(href)) {
+						child.removeAttribute('href');
+					}
+					child.setAttribute('rel', 'noopener noreferrer');
+					child.setAttribute('target', '_blank');
+				}
+				clean(child);
+			});
+		};
+		clean(doc.body);
+		return doc.body.innerHTML;
+	}
+
+	/**
+	 * Sanitizes the fields of an incoming webview message that are rendered as HTML.
+	 * @param {any} data
+	 */
+	function sanitizeMessage(data) {
+		if (!data || typeof data !== 'object') {
+			return {};
+		}
+		const message = { ...data };
+		if (Array.isArray(message.learn)) {
+			message.learn = message.learn.map(item => ({
+				...item,
+				risk: sanitizeHtml(item?.risk),
+				cause: sanitizeHtml(item?.cause),
+				generalRecommendations: sanitizeHtml(item?.generalRecommendations)
+			}));
+		}
+		return message;
+	}
+
 	// Display the changes once loaded
 	window.addEventListener('message', event => {
-		const message = event.data;
+		// Sanitize untrusted HTML fields once, at the entry point, before they reach any innerHTML sink
+		const message = sanitizeMessage(event.data);
 		switch (message.command) {
 			case 'updateThemeIcon': {
 				// Update the CodeBashing icon for theme change

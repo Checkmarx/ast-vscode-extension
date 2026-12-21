@@ -3,10 +3,12 @@ import "../mocks/vscode-mock";
 import { expect } from "chai";
 import * as sinon from "sinon";
 import * as vscode from "vscode";
-import { mockDiagnosticCollection } from "../mocks/vscode-mock";
+import { mockDiagnosticCollection, mock } from "../mocks/vscode-mock";
 import { OssScannerService } from "../../realtimeScanners/scanners/oss/ossScannerService";
 import { constants } from "../../utils/common/constants";
 import { setExtensionConfig, resetExtensionConfig } from "../../config/extensionConfig";
+import { cx, initialize } from "../../cx";
+import { IgnoreFileManager } from "../../realtimeScanners/common/ignoreFileManager";
 
 describe("OssScannerService", () => {
   let service: OssScannerService;
@@ -249,6 +251,46 @@ describe("OssScannerService", () => {
   describe("dispose", () => {
     it("should not throw when disposing", () => {
       expect(() => service.dispose()).to.not.throw();
+    });
+  });
+
+  describe("scan with a severity threshold", () => {
+    it("passes the threshold to the CLI but keeps the ignore list based on an unfiltered scan", async () => {
+      initialize({ subscriptions: [] } as any);
+      const ignoreManager = {
+        setScannedFilePath: sandbox.stub(),
+        getIgnoredPackagesCount: sandbox.stub().returns(1),
+        getIgnoredPackagesTempFile: sandbox.stub().returns("/tmp/.checkmarxIgnoredTempList"),
+        getIgnoredPackagesData: sandbox.stub().returns({}),
+      };
+      sandbox.stub(IgnoreFileManager, "getInstance").returns(ignoreManager as any);
+      sandbox.stub(cx, "isValidConfiguration").resolves(true);
+      sandbox.stub(cx, "isCxOneAssistEnabled").resolves(true);
+      sandbox.stub(cx, "isStandaloneEnabled").resolves(true);
+
+      const allPackages = [makeOss({ status: "Critical" }), makeOss({ status: "Low", packageName: "minimist" })];
+      const ossScanResults = sandbox.stub(cx, "ossScanResults");
+      // The CLI honours the threshold; an unfiltered call (no threshold) returns every finding
+      ossScanResults.callsFake((async (_p: string, _i: string, threshold?: string) =>
+        threshold ? allPackages.filter(p => p.status === "Critical") : allPackages) as any);
+      sandbox.stub(mock.workspace, "getConfiguration").callsFake(() => ({ get: () => "High" }) as any);
+
+      sandbox.stub(service as any, "createTempFolder");
+      sandbox.stub(service as any, "saveMainManifestFile").returns("/tmp/package.json");
+      sandbox.stub(service as any, "saveCompanionFile");
+      sandbox.stub(service as any, "deleteTempFolder");
+      const updateProblems = sandbox.stub(service, "updateProblems");
+
+      const logs: any = { info: sandbox.stub(), warn: sandbox.stub(), error: sandbox.stub(), debug: sandbox.stub() };
+      const document: any = { uri: makeUri("/test/package.json"), getText: () => "{}" };
+
+      await service.scan(document, logs);
+
+      expect(ossScanResults.firstCall.args).to.deep.equal(["/tmp/package.json", "/tmp/.checkmarxIgnoredTempList", "High"]);
+      expect(ossScanResults.secondCall.args).to.deep.equal(["/tmp/package.json", ""]);
+      const [displayed, , fullScanResults] = updateProblems.firstCall.args as [any[], unknown, any[]];
+      expect(displayed.map((p: any) => p.status)).to.deep.equal(["Critical"]);
+      expect(fullScanResults).to.have.length(2);
     });
   });
 });

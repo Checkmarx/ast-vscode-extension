@@ -35,7 +35,9 @@ import { SecretsScannerService } from "../realtimeScanners/scanners/secrets/secr
 import { IacScannerService } from "../realtimeScanners/scanners/iac/iacScannerService";
 import { AscaScannerService } from "../realtimeScanners/scanners/asca/ascaScannerService";
 import { ContainersScannerService } from '../realtimeScanners/scanners/containers/containersScannerService';
-import { cx } from "../cx";
+import { getIdeInfo, getIdeKind } from "../utils/ideInfo";
+import { AI_PROVIDER_CLAUDE, AI_PROVIDER_CODEX, TELEMETRY_CLICK_SUB_TYPE, toAiProviderName } from "../models/telemetryEvent";
+import { emitHoverClickEvent, emitRemediationEvent } from "./hoverItemTelemetry";
 
 // Fixed waits for the Antigravity chat UI (no readiness signal is exposed for its hidden commands)
 const ANTIGRAVITY_NEW_CHAT_MOUNT_DELAY_MS = 1500;
@@ -205,7 +207,12 @@ export class CopilotChatCommand {
 
     private async handleKiroIDE(question: string) {
         const executeFunction = async () => {
-            await vscode.commands.executeCommand("kiroAgent.focusContinueInputWithoutClear");
+            // Focusing the chat input is best-effort: continue so paste and submit still run.
+            try {
+                await vscode.commands.executeCommand("kiroAgent.focusChatInput");
+            } catch (focusErr) {
+                this.logs.warn(`Kiro focus command failed, continuing without it: ${focusErr}`);
+            }
             await new Promise(resolve => setTimeout(resolve, 100));
             await vscode.commands.executeCommand("kiroAgent.newSession");
             await new Promise(resolve => setTimeout(resolve, 100));
@@ -308,7 +315,11 @@ export class CopilotChatCommand {
         return assistantType;
     }
 
-    private async openChatWithPrompt(question: string, fileContext?: { filePath?: string; line?: number }, isRemediationFlow: boolean = true): Promise<void> {
+    /**
+     * Sends the prompt to the AI assistant that applies in this IDE.
+     * Returns the assistant actually used (for telemetry), or null when none was available.
+     */
+    private async openChatWithPrompt(question: string, fileContext?: { filePath?: string; line?: number }, isRemediationFlow: boolean = true): Promise<string | null> {
 
         const isNonVsCodeIde = isIDE(constants.cursorAgent)
             || isIDE(constants.windsurfAgent)
@@ -324,17 +335,9 @@ export class CopilotChatCommand {
 
             if (preferNative) {
                 // Prefer Native AI Assistant is enabled: use native IDE AI directly, ignore dropdown
-                if (isIDE(constants.cursorAgent)) {
-                    await this.handleCursorIDE(question);
-                    return;
-                }
-                if (isIDE(constants.windsurfAgent) || isIDE(constants.windsurfNextAgent) || isIDE(constants.devinAgent) || isIDE(constants.devinNextAgent)) {
-                    await this.handleWindsurfIDE(question);
-                    return;
-                }
-                if (isIDE(constants.kiroAgent)) {
-                    await this.handleKiroIDE(question);
-                    return;
+                const nativeProvider = await this.sendToNativeAssistant(question);
+                if (nativeProvider) {
+                    return nativeProvider;
                 }
                 if (isIDE(constants.antigravityAgent)) {
                     await this.handleAntigravityIDE(question);
@@ -354,7 +357,7 @@ export class CopilotChatCommand {
                 this.newSelectedChatOpenWithQueryCommand = constants.newclaudeChatOpenWithQueryCommand;
                 this.selectedChatclipboardPasteActionCommand = constants.claudeChatclipboardPasteActionCommand;
                 await this.sendPromptToChatUseCopyPass(question);
-                return;
+                return AI_PROVIDER_CLAUDE;
             }
 
             if (userPreference === 'Codex' && codexExtension !== undefined) {
@@ -362,21 +365,13 @@ export class CopilotChatCommand {
                 this.selectedNewChatOpen = constants.codexNewChatOpen;
                 this.selectedChatclipboardPasteActionCommand = constants.codexChatclipboardPasteActionCommand;
                 await this.sendPromptToCodex(question, fileContext, isRemediationFlow);
-                return;
+                return AI_PROVIDER_CODEX;
             }
 
             // Fallback: use native IDE AI
-            if (isIDE(constants.cursorAgent)) {
-                await this.handleCursorIDE(question);
-                return;
-            }
-            if (isIDE(constants.windsurfAgent) || isIDE(constants.windsurfNextAgent) || isIDE(constants.devinAgent) || isIDE(constants.devinNextAgent)) {
-                await this.handleWindsurfIDE(question);
-                return;
-            }
-            if (isIDE(constants.kiroAgent)) {
-                await this.handleKiroIDE(question);
-                return;
+            const fallbackProvider = await this.sendToNativeAssistant(question);
+            if (fallbackProvider) {
+                return fallbackProvider;
             }
             if (isIDE(constants.antigravityAgent)) {
                 await this.handleAntigravityIDE(question);
@@ -404,7 +399,7 @@ export class CopilotChatCommand {
 
         if (!selectedAssistant) {
             this.logs.error('No AI assistant could be selected');
-            return;
+            return null;
         }
         try {
             if (selectedAssistant === constants.claudeAssistantName) {
@@ -421,6 +416,25 @@ export class CopilotChatCommand {
                 await vscode.commands.executeCommand(this.newSelectedChatOpenWithQueryCommand, { query: `${question}` });
             }
         }
+        return toAiProviderName(selectedAssistant);
+    }
+
+    /**
+     * Sends the prompt to the IDE's own AI assistant (Cursor, Cascade in Windsurf/Devin, Kiro).
+     * Returns the assistant name, or null when this IDE has no native assistant.
+     */
+    private async sendToNativeAssistant(question: string): Promise<string | null> {
+        const ideKind = getIdeKind();
+        if (ideKind === "cursor") {
+            await this.handleCursorIDE(question);
+        } else if (ideKind === "windsurf" || ideKind === "devin") {
+            await this.handleWindsurfIDE(question);
+        } else if (ideKind === "kiro") {
+            await this.handleKiroIDE(question);
+        } else {
+            return null;
+        }
+        return getIdeInfo().nativeAiProvider ?? null;
     }
 
     private async sendPromptToCodexImplementTodo(question: string, fileContext: { filePath: string; line?: number }): Promise<boolean> {
@@ -501,27 +515,8 @@ export class CopilotChatCommand {
         return { filePath: item.filePath, line };
     }
 
-    private logUserEvent(EventType: string, subType: string, item: HoverData | SecretsHoverData | AscaHoverData | ContainersHoverData | IacHoverData): void {
-        const isSecrets = isSecretsHoverData(item);
-        const isIac = isIacHoverData(item);
-        const isAsca = isAscaHoverData(item);
-        const isContainers = isContainersHoverData(item);
-        const engine = isSecrets ? constants.secretsScannerEngineName :
-            isIac ? constants.iacRealtimeScannerEngineName :
-                isAsca ? constants.ascaRealtimeScannerEngineName :
-                    isContainers ? constants.containersRealtimeScannerEngineName :
-                        constants.ossRealtimeScannerEngineName;
-        let problemSeverity: string | undefined;
-        if (isSecrets) {
-            problemSeverity = item.severity;
-        } else if (isAsca) {
-            problemSeverity = item.severity;
-        } else if (isIac) {
-            problemSeverity = item.severity;
-        } else {
-            problemSeverity = (item as HoverData | ContainersHoverData).status;
-        }
-        cx.setUserEventDataForLogs(EventType, subType, engine, problemSeverity);
+    private logUserEvent(EventType: string, subType: string, item: HoverData | SecretsHoverData | AscaHoverData | ContainersHoverData | IacHoverData, totalCount?: number): void {
+        emitHoverClickEvent(subType, item, "", totalCount);
     }
 
 
@@ -529,8 +524,6 @@ export class CopilotChatCommand {
     public registerCopilotChatCommand() {
         this.context.subscriptions.push(
             vscode.commands.registerCommand(commands.openAIChat, async (item: HoverData | SecretsHoverData | AscaHoverData | ContainersHoverData | IacHoverData) => {
-                this.logUserEvent("click", constants.openAIChat, item);
-
                 const isSecrets = isSecretsHoverData(item);
                 let question = '';
                 if (isSecrets) {
@@ -544,22 +537,28 @@ export class CopilotChatCommand {
                 } else {
                     question = SCA_REMEDIATION_PROMPT(item.packageName, item.version, item.packageManager, item.status);
                 }
+                let aiProvider: string | null = null;
+                let failureReason: string | undefined;
                 try {
                     if (isIDE(constants.kiroAgent)) {
                         let line = isAscaHoverData(item) || isContainersHoverData(item) || isIacHoverData(item) || isSecretsHoverData(item) ? item.location.line : item.line;
                         question = `In ${item.filePath} line ${line} \n${question}`
                     }
-                    await this.openChatWithPrompt(question, this.getFileContext(item), true);
+                    aiProvider = await this.openChatWithPrompt(question, this.getFileContext(item), true);
+                    if (!aiProvider) {
+                        failureReason = "No AI assistant available";
+                    }
                 } catch (error) {
+                    failureReason = String(error?.message ?? error);
                     this.logs.error(`Error opening Chat: ${error}`);
                     vscode.window.showErrorMessage(`Failed to open Chat: ${error}`);
+                } finally {
+                    emitRemediationEvent(item, aiProvider, failureReason);
                 }
             })
         );
         this.context.subscriptions.push(
             vscode.commands.registerCommand(commands.viewDetails, async (item: HoverData | SecretsHoverData | AscaHoverData | ContainersHoverData | IacHoverData) => {
-                this.logUserEvent("click", constants.viewDetails, item);
-
                 const isSecrets = isSecretsHoverData(item);
                 let question = '';
 
@@ -574,18 +573,21 @@ export class CopilotChatCommand {
                 } else {
                     question = SCA_EXPLANATION_PROMPT(item.packageName, item.version, item.status, item.vulnerabilities);
                 }
+                let aiProvider: string | null = null;
                 try {
-                    await this.openChatWithPrompt(question, this.getFileContext(item), false);
+                    aiProvider = await this.openChatWithPrompt(question, this.getFileContext(item), false);
                 } catch (error) {
                     this.logs.error(`Error opening Chat: ${error}`);
                     vscode.window.showErrorMessage(`Failed to open Chat: ${error}`);
+                } finally {
+                    emitHoverClickEvent(constants.viewDetails, item, aiProvider ?? "", 1);
                 }
             })
         );
 
         this.context.subscriptions.push(
             vscode.commands.registerCommand(commands.ignorePackage, async (item: HoverData | SecretsHoverData | IacHoverData | AscaHoverData | ContainersHoverData) => {
-                this.logUserEvent("click", constants.ignorePackage, item);
+                this.logUserEvent("click", TELEMETRY_CLICK_SUB_TYPE.ignoreVul, item, 1);
 
 
                 try {
@@ -725,7 +727,7 @@ export class CopilotChatCommand {
 
         this.context.subscriptions.push(
             vscode.commands.registerCommand(commands.ignoreAll, async (item: HoverData | ContainersHoverData) => {
-                this.logUserEvent("click", constants.ignoreAll, item);
+                let ignoredCount = 0;
                 try {
                     if (isContainersHoverData(item)) {
                         const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
@@ -737,7 +739,8 @@ export class CopilotChatCommand {
                         const ignoreManager = getInitializedIgnoreManager(workspaceFolder);
                         const scanner = this.containersScanner as ContainersScannerService;
 
-                        const affectedFiles = await findAndIgnoreMatchingContainersInWorkspace(item, scanner, ignoreManager, this.logs);
+                        const { affected: affectedFiles, count } = await findAndIgnoreMatchingContainersInWorkspace(item, scanner, ignoreManager, this.logs);
+                        ignoredCount = count;
                         await rescanContainerFiles(affectedFiles, scanner, this.logs);
 
                         vscode.window.showInformationMessage(
@@ -749,7 +752,8 @@ export class CopilotChatCommand {
                         const ignoreManager = getInitializedIgnoreManager(workspaceFolder);
                         const scanner = this.ossScanner as OssScannerService;
 
-                        const affectedFiles = findAndIgnoreMatchingPackages(ossItem, scanner, ignoreManager);
+                        const { affected: affectedFiles, count } = findAndIgnoreMatchingPackages(ossItem, scanner, ignoreManager);
+                        ignoredCount = count;
                         await rescanFiles(affectedFiles, scanner, this.logs);
 
                         vscode.window.showInformationMessage(
@@ -759,6 +763,8 @@ export class CopilotChatCommand {
                 } catch (err) {
                     this.logs.error(`Failed to ignore all: ${err}`);
                     vscode.window.showErrorMessage(`Failed to ignore all: ${err}`);
+                } finally {
+                    this.logUserEvent("click", constants.ignoreAll, item, ignoredCount);
                 }
             })
         );

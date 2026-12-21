@@ -10,6 +10,7 @@ const registeredCallbacks: Record<string, (...args: any[]) => any> = {};
 
 const mockDiagnosticCollection = {
     set: sinon.stub(),
+    get: sinon.stub(),
     delete: sinon.stub(),
     clear: sinon.stub(),
     dispose: sinon.stub(),
@@ -17,6 +18,7 @@ const mockDiagnosticCollection = {
 
 function resetMocks() {
     mockDiagnosticCollection.set.reset();
+    mockDiagnosticCollection.get.reset();
     mockDiagnosticCollection.delete.reset();
     mockDiagnosticCollection.clear.reset();
     mockDiagnosticCollection.dispose.reset();
@@ -172,6 +174,7 @@ const mock = {
         tabGroups: { all: [] },
         onDidChangeActiveTextEditor: () => ({ dispose: () => { } }),
         onDidChangeTextEditorSelection: () => ({ dispose: () => { } }),
+        onDidChangeActiveColorTheme: () => ({ dispose: () => { } }),
     },
 
     commands: {
@@ -200,8 +203,11 @@ const mock = {
         onDidChange: () => ({ dispose: () => { } }),
     },
 
+    version: "1.140.0",
+
     env: {
         appName: "Visual Studio Code",
+        appRoot: undefined as string | undefined,
         openExternal: () => Promise.resolve(true),
         clipboard: {
             writeText: () => Promise.resolve(),

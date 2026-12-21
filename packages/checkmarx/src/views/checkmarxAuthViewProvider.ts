@@ -14,6 +14,7 @@ import { initializeMcpConfiguration } from "@checkmarx/vscode-core/out/services/
 import { onSelfHealingPostAuth } from "@checkmarx/vscode-core/out/services/selfHealing";
 import { WelcomeWebview } from "../welcomePage/welcomeWebview";
 import { AuthenticationWebview } from "../webview/authenticationWebview";
+import { reportLoginSuccess } from "@checkmarx/vscode-core/out/services/loginTelemetry";
 
 export type AuthMethodType = "OAuth" | "API Key" | "Both (OAuth and API Key)";
 
@@ -390,6 +391,7 @@ export class CheckmarxAuthViewProvider implements vscode.WebviewViewProvider {
             vscode.window.showInformationMessage("Re-authenticating with saved OAuth settings...");
             const token = await authService.reAuthenticateWithStoredOAuth();
             if (token) {
+              reportLoginSuccess(this.context, "OAuth");
               // Re-authentication succeeded: Always trigger MCP config and show Welcome page
               const isAiEnabled = await cx.isAiMcpServerEnabled();
               if (isAiEnabled) {

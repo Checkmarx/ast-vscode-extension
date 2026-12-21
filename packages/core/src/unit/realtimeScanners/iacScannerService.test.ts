@@ -3,10 +3,12 @@ import "../mocks/vscode-mock";
 import { expect } from "chai";
 import * as sinon from "sinon";
 import * as vscode from "vscode";
-import { mockDiagnosticCollection } from "../mocks/vscode-mock";
+import { mockDiagnosticCollection, mock } from "../mocks/vscode-mock";
 import { IacScannerService } from "../../realtimeScanners/scanners/iac/iacScannerService";
 import { constants } from "../../utils/common/constants";
 import { setExtensionConfig, resetExtensionConfig } from "../../config/extensionConfig";
+import { cx, initialize } from "../../cx";
+import { IgnoreFileManager } from "../../realtimeScanners/common/ignoreFileManager";
 
 describe("IacScannerService", () => {
   let service: IacScannerService;
@@ -230,6 +232,48 @@ describe("IacScannerService", () => {
   describe("dispose", () => {
     it("should not throw when disposing", () => {
       expect(() => service.dispose()).to.not.throw();
+    });
+  });
+
+  describe("scan with a severity threshold", () => {
+    it("passes the threshold to the CLI but keeps the ignore list based on an unfiltered scan", async () => {
+      initialize({ subscriptions: [] } as any);
+      const ignoreManager = {
+        setScannedFilePath: sandbox.stub(),
+        getIgnoredPackagesCount: sandbox.stub().returns(1),
+        getIgnoredPackagesTempFile: sandbox.stub().returns("/tmp/.checkmarxIgnoredTempList"),
+        removeMissingIac: sandbox.stub(),
+        getIgnoredPackagesData: sandbox.stub().returns({}),
+      };
+      sandbox.stub(IgnoreFileManager, "getInstance").returns(ignoreManager as any);
+      sandbox.stub(cx, "isValidConfiguration").resolves(true);
+      sandbox.stub(cx, "isCxOneAssistEnabled").resolves(true);
+      sandbox.stub(cx, "isStandaloneEnabled").resolves(true);
+
+      const allFindings = [makeIac({ severity: "Critical" }), makeIac({ severity: "Low", title: "Low finding" })];
+      const iacScanResults = sandbox.stub(cx, "iacScanResults");
+      // The CLI honours the threshold; an unfiltered call (no threshold) returns every finding
+      iacScanResults.callsFake((async (_p: string, _tool: string, _i: string, threshold?: string) =>
+        threshold ? allFindings.filter(f => f.severity === "Critical") : allFindings) as any);
+      sandbox.stub(mock.workspace, "getConfiguration").callsFake(() => ({ get: () => "High" }) as any);
+
+      sandbox.stub(service as any, "getFullPathWithOriginalCasing").resolves("/test/main.tf");
+      sandbox.stub(service as any, "createTempFolder");
+      sandbox.stub(service as any, "createSubFolderAndSaveFile").returns({ tempFilePath: "/tmp/main.tf", tempSubFolder: "/tmp" });
+      sandbox.stub(service as any, "deleteTempFolder");
+      sandbox.stub(service as any, "applyDecorations");
+      const updateProblems = sandbox.stub(service, "updateProblems");
+
+      const logs: any = { info: sandbox.stub(), warn: sandbox.stub(), error: sandbox.stub(), debug: sandbox.stub() };
+      const document: any = { uri: makeUri("/test/main.tf"), getText: () => "resource {}" };
+
+      await service.scan(document, logs);
+
+      expect(iacScanResults.firstCall.args).to.deep.equal(["/tmp/main.tf", "High", "/tmp/.checkmarxIgnoredTempList", "High"]);
+      expect(iacScanResults.secondCall.args).to.deep.equal(["/tmp/main.tf", "High", ""]);
+      expect(ignoreManager.removeMissingIac.firstCall.args[0]).to.have.length(2);
+      const displayed = (updateProblems.firstCall.args[0] as any[]).map((f: any) => f.severity);
+      expect(displayed).to.deep.equal(["Critical"]);
     });
   });
 });

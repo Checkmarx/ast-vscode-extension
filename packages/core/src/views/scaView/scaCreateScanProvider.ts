@@ -30,7 +30,7 @@ export async function createSCAScan(context: vscode.ExtensionContext, statusBarI
   if (files.length === 0) {
     logs.error(messages.scaNoFilesFound);
     vscode.window.showInformationMessage(messages.scaNoFilesFound);
-    updateStatusBarItem(messages.scaStatusBarDisconnect, true, statusBarItem);
+    updateStatusBarItem(messages.scaStatusBarDisconnect, false, statusBarItem);
     scaResultsProvider.refreshData(messages.scaNoFilesFound);
   }
   // if there is then start the scan and pool for it
@@ -46,9 +46,9 @@ export async function createSCAScan(context: vscode.ExtensionContext, statusBarI
       }
       logs.info(messages.scaScanCompletedSuccess(scaResults.results.length));
       await scaResultsProvider.refreshData(message);
-      cx.updateStatusBarItem(messages.scaStatusBarConnect, true, statusBarItem);
+      cx.updateStatusBarItem(messages.scaStatusBarConnect, false, statusBarItem);
     }).catch(err => {
-      cx.updateStatusBarItem(messages.scaStatusBarDisconnect, true, statusBarItem);
+      cx.updateStatusBarItem(messages.scaStatusBarDisconnect, false, statusBarItem);
       logs.error(messages.scaScanningNotComplete + err);
     });
   }

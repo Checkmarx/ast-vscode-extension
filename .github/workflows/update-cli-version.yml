@@ -101,7 +101,11 @@ jobs:
 
       - name: Install Dependencies and Update package-lock.json
         run: |
-          npm run install:all
+          # npm install, not install:all (npm ci): packages/core/package.json now has the new wrapper
+          # version, so the lock files of core and of the two packages that include it must be updated.
+          for pkg in core checkmarx project-ignite; do
+            (cd "packages/${pkg}" && npm install --ignore-scripts)
+          done
 
       - name: Check for Changes
         id: check_changes
@@ -168,6 +172,7 @@ jobs:
         uses: step-security/create-pull-request@50c103da2b9ca12cd5bc013fc6931051a5aa872b # v8.1.1
         with:
           token: ${{ steps.app-token.outputs.token }}
+          sign-commits: true  # commits are created through the API as the App, so GitHub shows them as Verified
           commit-message: Update AST CLI JavaScript Wrapper to version ${{ env.VERSION }}
           title: Update AST CLI JavaScript Wrapper to version ${{ env.VERSION }}
           body: |
@@ -182,7 +187,13 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_NUMBER: ${{ steps.create_pull_request.outputs.pull-request-number }}
-        run: gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash
+          VERIFIED: ${{ steps.create_pull_request.outputs.pull-request-commits-verified }}
+        run: |
+          if [ "$VERIFIED" = "false" ]; then
+            echo "::error::GitHub does not show the PR commits as verified, so the PR cannot be squash-merged."
+            exit 1
+          fi
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash
 
       - name: No Changes to Commit
         if: env.changes == 'false'

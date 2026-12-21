@@ -10,8 +10,9 @@ import path from "path";
 import CxSecretsResult from "@checkmarx/ast-cli-javascript-wrapper/dist/main/secrets/CxSecrets";
 import { CxRealtimeEngineStatus } from "@checkmarx/ast-cli-javascript-wrapper/dist/main/oss/CxRealtimeEngineStatus";
 import { cx } from "../../../cx";
-import { logScanResults } from "../common";
+import { logScanFailure, logScanResults } from "../common";
 import { ThemeUtils } from "../../../utils/themeUtils";
+import { getSeverityThreshold, isVisibleForThreshold } from "../../../utils/severityThreshold";
 
 export class SecretsScannerService extends BaseScannerService {
 	private themeChangeListener: vscode.Disposable | undefined;
@@ -81,11 +82,13 @@ export class SecretsScannerService extends BaseScannerService {
 			filePath.includes("/.vscode/.checkmarxDevAssistIgnoredTempList");
 	}
 
-	public async scan(document: vscode.TextDocument, logs: Logs): Promise<void> {
-		if (!(await cx.isValidConfiguration() && (await cx.isCxOneAssistEnabled(logs) || await cx.isStandaloneEnabled(logs)))) {
-			return;
-		}
+	protected getSkipReason(document: vscode.TextDocument): string | undefined {
+		return this.shouldScanFile(document)
+			? undefined
+			: "manifest and Checkmarx ignore files are not scanned for secrets";
+	}
 
+	protected async doScan(document: vscode.TextDocument, logs: Logs): Promise<void> {
 		if (!this.shouldScanFile(document)) {
 			return;
 		}
@@ -105,14 +108,17 @@ export class SecretsScannerService extends BaseScannerService {
 			}
 			const ignoredPackagesFile = ignoreManager.getIgnoredPackagesTempFile();
 
-			const scanResults = await cx.secretsScanResults(tempFilePath, ignoredPackagesFile || "");
+			const scanResults = await cx.secretsScanResults(tempFilePath, ignoredPackagesFile || "", getSeverityThreshold());
 
-			let fullScanResults: CxSecretsResult[] = scanResults;
+			// The CLI returns only the findings at or above the severity threshold; the ignore list is maintained
+			// against an unfiltered scan so entries below the threshold are never removed
+			let unfilteredScanResults: CxSecretsResult[] = scanResults;
 			if (ignoreManager.getIgnoredPackagesCount() > 0) {
-				fullScanResults = await cx.secretsScanResults(tempFilePath, "");
+				unfilteredScanResults = await cx.secretsScanResults(tempFilePath, "");
 			}
+			const fullScanResults = unfilteredScanResults;
 
-			ignoreManager.removeMissingSecrets(fullScanResults, filePath);
+			ignoreManager.removeMissingSecrets(unfilteredScanResults, filePath);
 
 			this.updateProblems<CxSecretsResult[]>(scanResults, document.uri);
 
@@ -130,9 +136,11 @@ export class SecretsScannerService extends BaseScannerService {
 				}
 			});
 
-			logScanResults("secrets", fullScanResults);
+			logScanResults(constants.secretsScannerEngineName, fullScanResults.map(r => r.severity), filePath);
 
 			Object.entries(ignoredData).forEach(([, entry]) => {
+        // Hide the ignored gutter for entries below the current severity threshold; the entry stays in the ignore file
+        if (!isVisibleForThreshold(entry.severity, getSeverityThreshold())) { return; }
 				if (entry.type !== constants.secretsScannerEngineName) { return; }
 				const fileEntry = this.findActiveFileEntry(entry, relativePath);
 				if (!fileEntry) { return; }
@@ -170,7 +178,9 @@ export class SecretsScannerService extends BaseScannerService {
 			this.applyDecorations(document.uri);
 		} catch (error) {
 			console.error(error);
+			this.markScanFailed(document.uri);
 			logs.error(this.config.errorMessage + `: ${error}`);
+			logScanFailure(constants.secretsScannerEngineName, error, filePath);
 			this.storeAndApplyResults(
 				filePath,
 				document.uri,
@@ -317,6 +327,15 @@ export class SecretsScannerService extends BaseScannerService {
 		Object.values(this.decorationsMap).forEach(map => map.delete(filePath));
 	}
 
+
+	/** Clears all results and decorations for this scanner; only used when the severity threshold changes. */
+	public clearAllScanState(): void {
+	  this.diagnosticCollection.clear();
+	  this.diagnosticsMap.clear();
+	  this.secretsHoverData.clear();
+	  Object.values(this.decorationsMap).forEach(map => map.clear());
+	  vscode.window.visibleTextEditors.forEach(editor => this.applyDecorations(editor.document.uri));
+	}
 
 	public async clearProblems(): Promise<void> {
 		await super.clearProblems();
