@@ -143,23 +143,9 @@ export const selfHealingInstallMessages = {
 	inProgress: "The Checkmarx Dev Assist Plugin is already being installed.",
 };
 
-/** Modal title: names the assistant(s) the plugin is about to be installed for. */
+/** Prompt title: names the assistant(s) the plugin is about to be installed for. */
 export function installConfirmationTitle(assistants: SelfHealingAssistant[]): string {
 	return `Install the Checkmarx Dev Assist Plugin for ${joinNames(assistants)}?`;
-}
-
-/** Modal body: what is installed, for which assistant, and the exact commands that run. */
-export function installConfirmationDetail(assistants: SelfHealingAssistant[]): string {
-	const lines = assistants.map(assistant => {
-		const commands = installCommandsFor(assistant).map(command => `  ${command}`).join("\n");
-		const trust =
-			assistant === "codex" ? "\nAfterwards, trust the Checkmarx Dev Assist hooks in Codex Settings -> Hooks, or Self-Healing will not run." : "";
-		return `${selfHealingAssistantNames[assistant]} runs:\n${commands}${trust}`;
-	});
-	return (
-		`${joinNames(assistants)} ${assistants.length > 1 ? "are" : "is"} selected as your AI Assistant. This installs the ${constants.cxDevAssistPluginName} plugin ` +
-		`from the Checkmarx marketplace so Checkmarx can scan and self-heal the code it generates in VS Code.\n\n${lines.join("\n\n")}`
-	);
 }
 
 /** "GitHub Copilot", "GitHub Copilot and Claude Code", "GitHub Copilot, Claude Code and Codex". */
@@ -168,11 +154,6 @@ export function joinNames(assistants: SelfHealingAssistant[]): string {
 	return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-/** The CLI commands the install runs for one assistant, as shown to the user. */
-export function installCommandsFor(assistant: SelfHealingAssistant): string[] {
-	const cli = assistant === "codex" ? "codex" : assistant === "claude" ? "claude" : "copilot";
-	return (cliInstallArgsFor(assistant) as string[][]).map(args => `${cli} ${args.join(" ")}`);
-}
 
 /** Checkbox turned off because the user declined the install. */
 export function turnedOffWithoutPluginMessage(assistants: SelfHealingAssistant[]): string {
@@ -1366,7 +1347,7 @@ async function resolveInstallTargets(requested?: SelfHealingInstallTarget): Prom
 	const installed = getInstalledSelfHealingAssistants();
 	if (requested !== "all") {
 		const preferred = getPreferredSelfHealingAssistant();
-		if (preferred && installed.includes(preferred)) {
+		if (preferred) {
 			return [preferred];
 		}
 	}
@@ -1561,8 +1542,7 @@ export async function installCxDevAssistPluginWithConfirmation(
 		if (missing.length > 0) {
 			const selection = await vscode.window.showInformationMessage(
 				installConfirmationTitle(missing),
-				{ modal: true, detail: installConfirmationDetail(missing) },
-				selfHealingInstallMessages.installButton,
+								selfHealingInstallMessages.installButton,
 				selfHealingMessages.installationGuideButton
 			);
 			if (selection === selfHealingMessages.installationGuideButton) {
