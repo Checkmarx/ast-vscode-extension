@@ -158,6 +158,7 @@ describe("Checkmarx Self-Healing", () => {
 
     it("shows the ready message in VS Code when cx-devassist is installed", async () => {
       stubCopilotCliListing();
+      sandbox.stub(mock.workspace, "getConfiguration").returns({ get: (key: string, def?: unknown) => (key === "Enable Self-Healing" ? true : def) } as any);
       const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
       await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code");
       expect(show.calledOnce).to.equal(true);
