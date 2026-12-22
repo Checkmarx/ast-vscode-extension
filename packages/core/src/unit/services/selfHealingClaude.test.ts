@@ -23,8 +23,6 @@ import {
   onSelfHealingTurnedOn,
   parseSelfHealingInstallTarget,
   pluginNeededFor,
-  installCommandsFor,
-  installConfirmationDetail,
   installConfirmationTitle,
   joinNames,
   pluginInstalledTurnOnMessage,
@@ -419,9 +417,9 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
       expect((show.firstCall.args as any[])[0]).to.equal(selfHealingMessages.pluginInstalledClaude);
     });
 
-    it("installs for every installed assistant when the dropdown names one that is not installed", async () => {
-      installExtensions(copilot, claude);
-      stubDropdown("Codex");
+    it("installs only for the assistant the dropdown names, even when its extension is not detected", async () => {
+      installExtensions(claude);
+      stubDropdown("Copilot");
       const copilotRun = ok();
       const claudeRun = ok();
       setCopilotCliDeps({ find: () => "copilot", run: copilotRun });
@@ -429,7 +427,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
       sandbox.stub(mock.window, "showInformationMessage").resolves(undefined);
       await installCxDevAssistPluginInVsCode();
       expect(copilotRun.called).to.equal(true);
-      expect(claudeRun.called).to.equal(true);
+      expect(claudeRun.called).to.equal(false);
     });
 
     it("installs for every installed assistant on 'all', whatever the dropdown says", async () => {
@@ -661,12 +659,8 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
         setClaudeCliDeps({ find: () => "claude", run: claudeRun });
         const show = sandbox.stub(mock.window, "showInformationMessage").resolves(selfHealingInstallButton as any);
         await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code");
-        const [title, options, install, guide] = show.firstCall.args as any[];
+        const [title, install, guide] = show.firstCall.args as any[];
         expect(title).to.equal("Install the Checkmarx Dev Assist Plugin for Claude Code?");
-        expect(options.modal).to.equal(true);
-        expect(options.detail).to.include("Claude Code is selected as your AI Assistant");
-        expect(options.detail).to.include("claude plugin marketplace add Checkmarx/cx-agentic-ai");
-        expect(options.detail).to.include("claude plugin install cx-devassist@cx-devassist-marketplace");
         expect([install, guide]).to.deep.equal(["Install", selfHealingMessages.installationGuideButton]);
         expect(claudeRun.called).to.equal(true);
         expect(update.called).to.equal(false);
@@ -717,25 +711,12 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
         expect(update.calledWith(constants.activateSelfHealing, true)).to.equal(true);
       });
 
-      it("adds the Codex hook-trust reminder to the ready message and to the install details", async () => {
-        expect(installConfirmationDetail(["codex"])).to.include("Settings -> Hooks");
-        expect(installConfirmationDetail(["claude"])).to.not.include("Hooks");
-      });
 
-      it("describes one or several assistants and their commands", () => {
+      it("names one or several assistants", () => {
         expect(joinNames(["copilot"])).to.equal("GitHub Copilot");
         expect(joinNames(["copilot", "claude"])).to.equal("GitHub Copilot and Claude Code");
         expect(joinNames(["copilot", "claude", "codex"])).to.equal("GitHub Copilot, Claude Code and Codex");
         expect(installConfirmationTitle(["codex"])).to.equal("Install the Checkmarx Dev Assist Plugin for Codex?");
-        expect(installConfirmationDetail(["copilot", "claude"])).to.include("are selected");
-        expect(installCommandsFor("copilot")).to.deep.equal([
-          "copilot plugin marketplace add https://github.com/Checkmarx/cx-agentic-ai",
-          "copilot plugin install cx-devassist@cx-devassist-marketplace",
-        ]);
-        expect(installCommandsFor("codex")).to.deep.equal([
-          "codex plugin marketplace add Checkmarx/cx-agentic-ai",
-          "codex plugin add cx-devassist@cx-devassist-marketplace",
-        ]);
       });
     });
 
