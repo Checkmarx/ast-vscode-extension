@@ -38,7 +38,7 @@ export const OWN_VERSION_FIELD: Record<IdeKind, string> = {
   vscode: "version",
   cursor: "version",
   kiro: "version",
-  antigravity: "version", // to be confirmed on an Antigravity install
+  antigravity: "version",
   devin: "windsurfVersion",
   windsurf: "windsurfVersion", // to be confirmed on a Windsurf install
 };
