@@ -9,7 +9,7 @@ import * as path from "path";
  * imported from anywhere (including the realtime scanners) without import cycles.
  */
 
-export type IdeKind = "vscode" | "cursor" | "windsurf" | "devin" | "kiro";
+export type IdeKind = "vscode" | "cursor" | "windsurf" | "devin" | "kiro" | "antigravity";
 
 export interface IdeInfo {
   kind: IdeKind;
@@ -27,6 +27,7 @@ const IDE_INFO: Record<IdeKind, IdeInfo> = {
   windsurf: { kind: "windsurf", agent: "Windsurf", installPrefix: "windsurf", nativeAiProvider: "Cascade" },
   devin: { kind: "devin", agent: "Devin", installPrefix: "devin", nativeAiProvider: "Cascade" },
   kiro: { kind: "kiro", agent: "Kiro", installPrefix: "kiro", nativeAiProvider: "Kiro" },
+  antigravity: { kind: "antigravity", agent: "Antigravity", installPrefix: "antigravity", nativeAiProvider: "Antigravity" },
 };
 
 /**
@@ -37,6 +38,7 @@ export const OWN_VERSION_FIELD: Record<IdeKind, string> = {
   vscode: "version",
   cursor: "version",
   kiro: "version",
+  antigravity: "version",
   devin: "windsurfVersion",
   windsurf: "windsurfVersion", // to be confirmed on a Windsurf install
 };
@@ -52,6 +54,9 @@ function appNameLower(): string {
  */
 export function getIdeKind(): IdeKind {
   const appName = appNameLower();
+  if (appName.includes("antigravity")) {
+    return "antigravity";
+  }
   if (appName.includes("kiro")) {
     return "kiro";
   }

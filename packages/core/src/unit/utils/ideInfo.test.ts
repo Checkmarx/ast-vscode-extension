@@ -47,6 +47,7 @@ describe("ideInfo", () => {
       ["Devin", "devin", "Devin", "devin", "Cascade"],
       ["Devin - Next", "devin", "Devin", "devin", "Cascade"],
       ["Kiro", "kiro", "Kiro", "kiro", "Kiro"],
+      ["Antigravity", "antigravity", "Antigravity", "antigravity", "Antigravity"],
       ["Some Unknown Fork", "vscode", "VS Code", "vscode", undefined],
     ];
 
@@ -115,6 +116,7 @@ describe("ideInfo", () => {
         vscode: "version",
         cursor: "version",
         kiro: "version",
+        antigravity: "version",
         devin: "windsurfVersion",
         windsurf: "windsurfVersion",
       });
