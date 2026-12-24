@@ -313,6 +313,12 @@ export const constants = {
     ["plugin", "marketplace", "add", "Checkmarx/cx-agentic-ai"],
     ["plugin", "install", "cx-devassist@cx-devassist-marketplace"],
   ],
+  // Arguments for the Codex CLI ("codex ..."): add the marketplace, then install the plugin. Codex keeps plugins
+  // in ~/.codex for the terminal, its VS Code extension and the other hosts alike.
+  cxDevAssistCodexPluginCliInstallArgs: [
+    ["plugin", "marketplace", "add", "Checkmarx/cx-agentic-ai"],
+    ["plugin", "add", "cx-devassist@cx-devassist-marketplace"],
+  ],
   // The "AI Assistant" dropdown (Copilot | Claude | Codex); its section is getAiAssistantConfigSection()
   aiAssistantConfigKey: "AI Assistant",
   // VS Code agent plugins (Chat > Agent Customizations > Plugins)

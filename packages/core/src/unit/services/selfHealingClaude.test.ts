@@ -23,10 +23,16 @@ import {
   onSelfHealingTurnedOn,
   parseSelfHealingInstallTarget,
   pluginNeededFor,
+  installConfirmationTitle,
+  joinNames,
+  pluginInstalledTurnOnMessage,
+  turnedOffWithoutPluginMessage,
+  installCxDevAssistPluginWithConfirmation,
   registerSelfHealing,
   resetSelfHealingSessionState,
   selfHealingMessages,
   setClaudeCliDeps,
+  setCodexCliDeps,
   setCopilotCliDeps,
 } from "../../services/selfHealing";
 import { commands } from "../../utils/common/commandBuilder";
@@ -39,6 +45,8 @@ import { setIdeOnboardingAuthenticated } from "../../services/ideOnboardingPrope
 const fs: typeof import("fs") = require("fs");
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const osAny: any = require("os");
+
+const selfHealingInstallButton = "Install";
 
 const COPILOT_PLUGIN = [{
   name: "cx-devassist",
@@ -73,9 +81,15 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
     sandbox.stub(mock.extensions, "getExtension").callsFake((id: string) => (ids.includes(id) ? ({ id } as any) : undefined));
 
   /** The "AI Assistant" dropdown value. */
-  const stubDropdown = (value: string | undefined) =>
+  const stubDropdown = (value: string | undefined, selfHealingOn = false) =>
     sandbox.stub(mock.workspace, "getConfiguration").callsFake(() => ({
-      get: (key: string, def?: unknown) => (key === constants.aiAssistantConfigKey ? value : def),
+      get: (key: string, def?: unknown) => (key === constants.aiAssistantConfigKey ? value : key === constants.activateSelfHealing ? selfHealingOn : def),
+    }) as any);
+
+  /** Only the "Enable Self-Healing" checkbox is ticked; the dropdown is unset. */
+  const stubSelfHealingOn = () =>
+    sandbox.stub(mock.workspace, "getConfiguration").callsFake(() => ({
+      get: (key: string, def?: unknown) => (key === constants.activateSelfHealing ? true : def),
     }) as any);
 
   const ok = (output = "") => sandbox.stub().resolves({ ok: true, output });
@@ -92,6 +106,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
     // Never run a real CLI from the tests
     setCopilotCliDeps({ find: () => undefined, run: () => Promise.resolve({ ok: false, output: "not in tests" }) });
     setClaudeCliDeps({ find: () => undefined, run: () => Promise.resolve({ ok: false, output: "not in tests" }) });
+    setCodexCliDeps({ find: () => undefined, run: () => Promise.resolve({ ok: false, output: "not in tests" }) });
     setExtensionConfig({
       extensionId: "ast-results",
       commandPrefix: "ast-results",
@@ -105,6 +120,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
     sandbox.restore();
     setCopilotCliDeps();
     setClaudeCliDeps();
+    setCodexCliDeps();
     osAny.homedir = originalHomedir;
     resetExtensionConfig();
     setIdeOnboardingAuthenticated(false);
@@ -112,7 +128,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
   });
 
   describe("command argument", () => {
-    it("accepts copilot, claude and all, in any case, also as a command-link array", () => {
+    it("accepts copilot, claude, codex and all, in any case, also as a command-link array", () => {
       expect(parseSelfHealingInstallTarget("copilot")).to.equal("copilot");
       expect(parseSelfHealingInstallTarget(" Claude ")).to.equal("claude");
       expect(parseSelfHealingInstallTarget("ALL")).to.equal("all");
@@ -120,7 +136,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
     });
 
     it("ignores anything else", () => {
-      for (const value of [undefined, null, "", "codex", "gemini", 3, {}, [], [3]]) {
+      for (const value of [undefined, null, "", "gemini", 3, {}, [], [3]]) {
         expect(parseSelfHealingInstallTarget(value), String(value)).to.equal(undefined);
       }
     });
@@ -214,23 +230,24 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
     });
 
     it("reads the preferred assistant from the AI Assistant dropdown", () => {
-      for (const [value, want] of [["Copilot", "copilot"], ["Claude", "claude"], ["Codex", undefined], ["", undefined], [undefined, undefined]] as const) {
-        const stub = stubDropdown(value);
+      for (const [value, want] of [["Copilot", "copilot"], ["Claude", "claude"], ["Codex", "codex"], ["Gemini", undefined], ["", undefined], [undefined, undefined]] as const) {
+        const stub = stubDropdown(value, true);
         expect(getPreferredSelfHealingAssistant(), String(value)).to.equal(want);
         stub.restore();
       }
     });
 
-    it("flags a dropdown value other than Copilot or Claude as unsupported", () => {
+    it("flags a dropdown value other than Copilot, Claude or Codex as unsupported", () => {
       for (const [value, assistant, unsupported] of [
         ["Copilot", "copilot", false],
         ["Claude", "claude", false],
-        ["Codex", undefined, true],
+        ["Codex", "codex", false],
+        ["Gemini", undefined, true],
         ["all", undefined, false],
         ["", undefined, false],
         [undefined, undefined, false],
       ] as const) {
-        const stub = stubDropdown(value);
+        const stub = stubDropdown(value, true);
         expect(getSelfHealingAssistantChoice(), String(value)).to.deep.equal({ assistant, unsupported });
         stub.restore();
       }
@@ -400,9 +417,9 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
       expect((show.firstCall.args as any[])[0]).to.equal(selfHealingMessages.pluginInstalledClaude);
     });
 
-    it("installs for every installed assistant when the dropdown names one that is not installed", async () => {
-      installExtensions(copilot, claude);
-      stubDropdown("Codex");
+    it("installs only for the assistant the dropdown names, even when its extension is not detected", async () => {
+      installExtensions(claude);
+      stubDropdown("Copilot");
       const copilotRun = ok();
       const claudeRun = ok();
       setCopilotCliDeps({ find: () => "copilot", run: copilotRun });
@@ -410,7 +427,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
       sandbox.stub(mock.window, "showInformationMessage").resolves(undefined);
       await installCxDevAssistPluginInVsCode();
       expect(copilotRun.called).to.equal(true);
-      expect(claudeRun.called).to.equal(true);
+      expect(claudeRun.called).to.equal(false);
     });
 
     it("installs for every installed assistant on 'all', whatever the dropdown says", async () => {
@@ -514,7 +531,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
         const copilotRun = ok();
         setClaudeCliDeps({ find: () => "claude", run: claudeRun });
         setCopilotCliDeps({ find: () => "copilot", run: copilotRun });
-        sandbox.stub(mock.window, "showInformationMessage").resolves(undefined);
+        sandbox.stub(mock.window, "showInformationMessage").resolves("Install" as any);
         await getRegisteredCommandCallback(commands.installCxDevAssistPlugin)("claude");
         expect(claudeRun.called).to.equal(true);
         expect(copilotRun.called).to.equal(false);
@@ -529,8 +546,8 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
       try {
         const copilotRun = ok();
         setCopilotCliDeps({ find: () => "copilot", run: copilotRun });
-        sandbox.stub(mock.window, "showInformationMessage").resolves(undefined);
-        await getRegisteredCommandCallback(commands.installCxDevAssistPlugin)("codex");
+        sandbox.stub(mock.window, "showInformationMessage").resolves("Install" as any);
+        await getRegisteredCommandCallback(commands.installCxDevAssistPlugin)("gemini");
         expect(copilotRun.called).to.equal(true);
       } finally {
         context.subscriptions.forEach((d: { dispose: () => void }) => d.dispose());
@@ -546,6 +563,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
       setCopilotCliDeps({ find: () => "copilot", run: () => Promise.resolve({ ok: true, output: JSON.stringify(COPILOT_PLUGIN) }) });
 
     it("says everything is ready when every installed assistant has the plugin", async () => {
+      stubSelfHealingOn();
       installExtensions(copilot, claude);
       copilotPluginInstalled();
       installClaudePlugin();
@@ -555,6 +573,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
     });
 
     it("is ready for Claude Code alone when only Claude Code is installed and has the plugin", async () => {
+      stubSelfHealingOn();
       installExtensions(claude);
       installClaudePlugin();
       const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
@@ -601,6 +620,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
     });
 
     it("counts any plugin install when no assistant extension is detected, as before", async () => {
+      stubSelfHealingOn();
       installClaudePlugin();
       const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
       await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code");
@@ -617,11 +637,94 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
       ]);
     });
 
+    describe("install confirmation", () => {
+      /** Dropdown and checkbox stub that also records checkbox updates. */
+      const stubSettings = (assistant: string, selfHealingOn: boolean) => {
+        const update = sandbox.stub().resolves(undefined);
+        sandbox.stub(mock.workspace, "getConfiguration").callsFake(
+          () =>
+            ({
+              get: (key: string, def?: unknown) =>
+                key === constants.aiAssistantConfigKey ? assistant : key === constants.activateSelfHealing ? selfHealingOn : def,
+              update,
+            }) as any
+        );
+        return update;
+      };
+
+      it("names the assistant and the exact commands, then installs after Install", async () => {
+        installExtensions(copilot, claude);
+        const update = stubSettings("Claude", true);
+        const claudeRun = ok();
+        setClaudeCliDeps({ find: () => "claude", run: claudeRun });
+        const show = sandbox.stub(mock.window, "showInformationMessage").resolves(selfHealingInstallButton as any);
+        await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code");
+        const [title, install, guide] = show.firstCall.args as any[];
+        expect(title).to.equal("Install the Checkmarx Dev Assist Plugin for Claude Code?");
+        expect([install, guide]).to.deep.equal(["Install", selfHealingMessages.installationGuideButton]);
+        expect(claudeRun.called).to.equal(true);
+        expect(update.called).to.equal(false);
+      });
+
+      it("turns Self-Healing off and says why when the user cancels", async () => {
+        installExtensions(copilot, claude);
+        const update = stubSettings("Claude", true);
+        const claudeRun = ok();
+        setClaudeCliDeps({ find: () => "claude", run: claudeRun });
+        const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
+        await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code");
+        expect(claudeRun.called).to.equal(false);
+        expect(update.calledWith(constants.activateSelfHealing, false)).to.equal(true);
+        expect(show.secondCall.args).to.deep.equal([turnedOffWithoutPluginMessage(["claude"])]);
+      });
+
+      it("opens the installation guide and installs nothing when the guide button is chosen", async () => {
+        installExtensions(claude);
+        stubSettings("Claude", true);
+        const claudeRun = ok();
+        setClaudeCliDeps({ find: () => "claude", run: claudeRun });
+        sandbox.stub(mock.window, "showInformationMessage").resolves(selfHealingMessages.installationGuideButton as any);
+        const parse = sandbox.stub(mock.Uri, "parse").callsFake((value: string) => value as any);
+        sandbox.stub(mock.env, "openExternal").resolves(true as any);
+        expect(await installCxDevAssistPluginWithConfirmation(context(), "claude")).to.equal(false);
+        expect(parse.calledWith(DOC_LINKS.claudePluginUrl)).to.equal(true);
+        expect(claudeRun.called).to.equal(false);
+      });
+
+      it("does not ask when the plugin is already installed", async () => {
+        installExtensions(claude);
+        installClaudePlugin();
+        stubSettings("Claude", false);
+        const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
+        expect(await installCxDevAssistPluginWithConfirmation(context(), "claude")).to.equal(true);
+        expect(show.args.some((args: any[]) => typeof args[1] === "object" && args[1]?.modal)).to.equal(false);
+      });
+
+      it("offers to turn Self-Healing on when the plugin is installed and the checkbox is off", async () => {
+        installExtensions(claude);
+        installClaudePlugin();
+        const update = stubSettings("Claude", false);
+        const show = sandbox.stub(mock.window, "showInformationMessage").resolves(selfHealingMessages.enableSelfHealingButton as any);
+        await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code");
+        await flush();
+        expect(show.firstCall.args).to.deep.equal([pluginInstalledTurnOnMessage(["claude"]), selfHealingMessages.enableSelfHealingButton]);
+        expect(update.calledWith(constants.activateSelfHealing, true)).to.equal(true);
+      });
+
+
+      it("names one or several assistants", () => {
+        expect(joinNames(["copilot"])).to.equal("GitHub Copilot");
+        expect(joinNames(["copilot", "claude"])).to.equal("GitHub Copilot and Claude Code");
+        expect(joinNames(["copilot", "claude", "codex"])).to.equal("GitHub Copilot, Claude Code and Codex");
+        expect(installConfirmationTitle(["codex"])).to.equal("Install the Checkmarx Dev Assist Plugin for Codex?");
+      });
+    });
+
     describe("with the AI Assistant dropdown", () => {
       it("checks only Copilot when the dropdown says Copilot, even though Claude Code is installed without the plugin", async () => {
         installExtensions(copilot, claude);
         copilotPluginInstalled();
-        stubDropdown("Copilot");
+        stubDropdown("Copilot", true);
         const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
         await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code");
         expect(show.firstCall.args).to.deep.equal([selfHealingMessages.pluginReady]);
@@ -649,14 +752,14 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
         expect(execute.calledWith("extension.open", constants.copilotChatExtensionId)).to.equal(true);
       });
 
-      it("asks to switch the assistant for Codex and turns the checkbox off, without checking the plugin", async () => {
+      it("asks to switch the assistant for an unsupported one (Gemini) and turns the checkbox off, without checking the plugin", async () => {
         installExtensions(copilot, claude);
         const update = sandbox.stub().resolves(undefined);
         sandbox.stub(mock.workspace, "getConfiguration").callsFake(
           () =>
             ({
               get: (key: string, def?: unknown) =>
-                key === constants.aiAssistantConfigKey ? "Codex" : key === constants.activateSelfHealing ? true : def,
+                key === constants.aiAssistantConfigKey ? "Gemini" : key === constants.activateSelfHealing ? true : def,
               update,
             }) as any
         );
@@ -685,7 +788,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
         installExtensions(claude);
         installClaudePlugin();
         for (const value of [undefined, "", "Claude"]) {
-          const stub = stubDropdown(value);
+          const stub = stubDropdown(value, true);
           const show = sandbox.stub(mock.window, "showInformationMessage").resolves(undefined as any);
           await onSelfHealingTurnedOn(context(), logs(), "Visual Studio Code");
           expect(show.firstCall.args, String(value)).to.deep.equal([selfHealingMessages.pluginReady]);
@@ -723,14 +826,14 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
         expect(show.called).to.equal(false);
       });
 
-      it("still warns and unchecks for Codex", async () => {
+      it("still warns and unchecks for an unsupported assistant", async () => {
         installExtensions(copilot, claude);
         const update = sandbox.stub().resolves(undefined);
         sandbox.stub(mock.workspace, "getConfiguration").callsFake(
           () =>
             ({
               get: (key: string, def?: unknown) =>
-                key === constants.aiAssistantConfigKey ? "Codex" : key === constants.activateSelfHealing ? true : def,
+                key === constants.aiAssistantConfigKey ? "Gemini" : key === constants.activateSelfHealing ? true : def,
               update,
             }) as any
         );

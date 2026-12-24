@@ -5,10 +5,9 @@ import * as os from "os";
 import { execFile } from "child_process";
 import { constants } from "../utils/common/constants";
 import { commands } from "../utils/common/commandBuilder";
-import { isCopilotInstalled, isClaudeInstalled } from "../utils/aiAssistantUtil";
+import { isCopilotInstalled, isClaudeInstalled, isCodexInstalled } from "../utils/aiAssistantUtil";
 import { Logs } from "../models/logs";
 import { DOC_LINKS } from "../constants/documentation";
-import { cx } from "../cx";
 import {
 	getIdeOnboardingConfigKeys,
 	isSelfHealingEnabled,
@@ -20,17 +19,18 @@ import {
 
 /**
  * Checkmarx Self-Healing: keeps ~/.checkmarx/cx-onboarding-ide.properties in sync with the
- * settings and nudges the user to install GitHub Copilot or Claude Code / the cx-devassist plugin.
+ * settings and nudges the user to install GitHub Copilot, Claude Code or Codex / the cx-devassist plugin.
  * For GitHub Copilot the plugin counts as installed when the Copilot CLI or VS Code (Agent Customizations >
  * Plugins) installed it; for Claude Code, when ~/.claude/plugins lists it (the terminal and the VS Code
- * extension share that folder).
+ * extension share that folder); for Codex, when ~/.codex/config.toml enables it (the terminal, the VS Code
+ * extension and the other Codex hosts share that folder).
  */
 
 /** "installAssistant": no assistant extension at all. "installPlugin": an assistant is installed but the plugin is missing for the one that counts. */
 export type SelfHealingPrompt = "installAssistant" | "installPlugin" | undefined;
 
 /** The AI assistants whose cx-devassist plugin Self-Healing drives in VS Code. */
-export type SelfHealingAssistant = "copilot" | "claude";
+export type SelfHealingAssistant = "copilot" | "claude" | "codex";
 
 /** What the install command can be asked to install for: one assistant, or every installed one. */
 export type SelfHealingInstallTarget = SelfHealingAssistant | "all";
@@ -38,6 +38,7 @@ export type SelfHealingInstallTarget = SelfHealingAssistant | "all";
 export const selfHealingAssistantNames: Record<SelfHealingAssistant, string> = {
 	copilot: "GitHub Copilot",
 	claude: "Claude Code",
+	codex: "Codex",
 };
 
 export interface SelfHealingPromptState {
@@ -45,46 +46,53 @@ export interface SelfHealingPromptState {
 	copilotInstalled: boolean;
 	/** Optional so callers written for Copilot only keep working; undefined means not installed. */
 	claudeInstalled?: boolean;
+	/** Optional for the same reason; undefined means not installed. */
+	codexInstalled?: boolean;
 	pluginInstalled: boolean;
 	shownThisSession: boolean;
 }
 
 /** Whether the assistant's own VS Code extension is installed. */
 export function isSelfHealingAssistantInstalled(assistant: SelfHealingAssistant): boolean {
+	if (assistant === "codex") {
+		return isCodexInstalled();
+	}
 	return assistant === "claude" ? isClaudeInstalled() : isCopilotInstalled();
 }
 
+const allSelfHealingAssistants: SelfHealingAssistant[] = ["copilot", "claude", "codex"];
+
 /** The supported assistants whose extension is installed, Copilot first. */
 export function getInstalledSelfHealingAssistants(): SelfHealingAssistant[] {
-	return (["copilot", "claude"] as SelfHealingAssistant[]).filter(isSelfHealingAssistantInstalled);
+	return allSelfHealingAssistants.filter(isSelfHealingAssistantInstalled);
 }
 
-/** "copilot" | "claude" | "all" from a command argument, an "AI Assistant" value or a command-link array; else undefined. */
+/** "copilot" | "claude" | "codex" | "all" from a command argument, an "AI Assistant" value or a command-link array; else undefined. */
 export function parseSelfHealingInstallTarget(value: unknown): SelfHealingInstallTarget | undefined {
 	if (Array.isArray(value)) {
 		return parseSelfHealingInstallTarget(value[0]);
 	}
 	const text = typeof value === "string" ? value.trim().toLowerCase() : "";
-	return text === "copilot" || text === "claude" || text === "all" ? text : undefined;
+	return text === "copilot" || text === "claude" || text === "codex" || text === "all" ? text : undefined;
 }
 
 /**
  * The assistant named by the "AI Assistant" dropdown (Checkmarx One and Developer Assist each have their own),
- * when Self-Healing supports it (Copilot or Claude; Codex has no plugin here).
+ * when Self-Healing supports it (Copilot, Claude or Codex).
  */
 export function getPreferredSelfHealingAssistant(): SelfHealingAssistant | undefined {
 	return getSelfHealingAssistantChoice().assistant;
 }
 
 /**
- * What the "AI Assistant" dropdown says about Self-Healing: `assistant` when it names Copilot or Claude, and
- * `unsupported` when it names something else (Codex), which has no Self-Healing plugin. Never throws.
+ * What the "AI Assistant" dropdown says about Self-Healing: `assistant` when it names Copilot, Claude or Codex, and
+ * `unsupported` when it names something else, which has no Self-Healing plugin. Never throws.
  */
 export function getSelfHealingAssistantChoice(): { assistant?: SelfHealingAssistant; unsupported: boolean } {
 	try {
 		const value = vscode.workspace.getConfiguration(constants.getAiAssistantConfigSection()).get<string>(constants.aiAssistantConfigKey);
 		const target = parseSelfHealingInstallTarget(value);
-		if (target === "copilot" || target === "claude") {
+		if (target === "copilot" || target === "claude" || target === "codex") {
 			return { assistant: target, unsupported: false };
 		}
 		// "all" is an install target, not an assistant: it names no choice, so it is not "unsupported" either.
@@ -95,34 +103,67 @@ export function getSelfHealingAssistantChoice(): { assistant?: SelfHealingAssist
 }
 
 export const selfHealingMessages = {
-	installAssistant: "Checkmarx Self-Healing works with GitHub Copilot and Claude Code. Install one of them, then turn Self-Healing on again.",
-	vsCodeOnly: "Checkmarx Self-Healing works with GitHub Copilot and Claude Code in Visual Studio Code only.",
+	installAssistant: "Checkmarx Self-Healing works with GitHub Copilot, Claude Code and Codex. Install one of them, then turn Self-Healing on again.",
+	vsCodeOnly: "Checkmarx Self-Healing works with GitHub Copilot, Claude Code and Codex in Visual Studio Code only.",
 	installCopilotButton: "Install Copilot",
 	installClaudeButton: "Install Claude Code",
+	installCodexButton: "Install Codex",
 	installPluginButton: "Install plugin",
 	pluginAlreadyInstalled: "The Checkmarx Dev Assist Plugin is already installed.",
 	installingPlugin: "Installing the Checkmarx Dev Assist Plugin...",
 	pluginInstalled: "The Checkmarx Dev Assist Plugin is installed. Start a new Copilot Chat to use it.",
+	pluginInstalledCodex:
+		"The Checkmarx Dev Assist Plugin is installed. Start a new Codex chat, then go to Codex Settings -> Hooks and trust the Checkmarx Dev Assist hooks so Self-Healing can run.",
 	pluginInstalledClaude: "The Checkmarx Dev Assist Plugin is installed. Start a new Claude Code chat or run /reload-plugins to use it.",
 	pluginInstallFailed: "Could not install the Checkmarx Dev Assist Plugin.",
 	pluginInstalledDetected: "Checkmarx Dev Assist Plugin installed.",
-	selfHealingActive: "Self-Healing is active for code generated by GitHub Copilot and Claude Code in VS Code.",
-	selfHealingOff: "Turn on Self-Healing to automatically fix code generated by GitHub Copilot and Claude Code in VS Code.",
+	selfHealingActive: "Self-Healing is active for code generated by GitHub Copilot, Claude Code and Codex in VS Code.",
+	selfHealingOff: "Turn on Self-Healing to automatically fix code generated by GitHub Copilot, Claude Code and Codex in VS Code.",
+	codexTrustHint: "For Codex, trust the Checkmarx Dev Assist hooks in Codex Settings -> Hooks.",
 	enableSelfHealingButton: "Enable Self-Healing",
-	unsupportedEditor: "Checkmarx Self-Healing is not supported in this editor. It works with GitHub Copilot Chat and Claude Code in Visual Studio Code only.",
+	unsupportedEditor: "Checkmarx Self-Healing is not supported in this editor. It works with GitHub Copilot Chat, Claude Code and Codex in Visual Studio Code only.",
 	pluginReady: "You’re all set for automatic scanning and remediation of vulnerabilities using Checkmarx Dev Assist Plugin.",
-	pluginNeeded: "Install the Checkmarx Dev Assist Plugin to turn on automatic scanning and remediation of vulnerabilities for GitHub Copilot and Claude Code in VS Code.",
+	pluginNeeded: "Install the Checkmarx Dev Assist Plugin to turn on automatic scanning and remediation of vulnerabilities for GitHub Copilot, Claude Code and Codex in VS Code.",
 	installationGuideButton: "Installation guide",
 	signInRequired: "Sign in to turn on Checkmarx Dev Assist Plugin Self-Healing.",
 	copilotCliMissing: "GitHub Copilot CLI is not available. Install the Checkmarx Dev Assist Plugin using the GitHub Copilot CLI. Please refer to the installation documentation.",
 	showLogsButton: "Show logs",
 	selfHealingSignInToEnable: "Sign in to Checkmarx to turn on Self-Healing.",
 	selfHealingTurnedOffOnLogout: "Self-Healing was turned off because you signed out. Sign in to turn it back on.",
+	codexCliMissing: "Codex CLI is not available. Install the Checkmarx Dev Assist Plugin through Codex. Please refer to the installation documentation.",
 	claudeCliMissing: "Claude Code CLI is not available. Install the Checkmarx Dev Assist Plugin through Claude Code. Please refer to the installation documentation.",
 	installFailedGuide: "Could not install the Checkmarx Dev Assist Plugin. Please refer to the installation documentation.",
+	installFailedGuideCodex: "Could not install the Checkmarx Dev Assist Plugin for Codex. Please refer to the installation documentation.",
 	installFailedGuideClaude: "Could not install the Checkmarx Dev Assist Plugin for Claude Code. Please refer to the installation documentation.",
-	unsupportedAssistant: "Checkmarx Self-Healing supports only GitHub Copilot and Claude Code. Switch the AI Assistant to Copilot or Claude to enable Self-Healing.",
+	unsupportedAssistant: "Checkmarx Self-Healing supports only GitHub Copilot, Claude Code and Codex. Switch the AI Assistant to Copilot, Claude or Codex to enable Self-Healing.",
 };
+
+export const selfHealingInstallMessages = {
+	installButton: "Install",
+	inProgress: "The Checkmarx Dev Assist Plugin is already being installed.",
+};
+
+/** Prompt title: names the assistant(s) the plugin is about to be installed for. */
+export function installConfirmationTitle(assistants: SelfHealingAssistant[]): string {
+	return `Install the Checkmarx Dev Assist Plugin for ${joinNames(assistants)}?`;
+}
+
+/** "GitHub Copilot", "GitHub Copilot and Claude Code", "GitHub Copilot, Claude Code and Codex". */
+export function joinNames(assistants: SelfHealingAssistant[]): string {
+	const names = assistants.map(assistant => selfHealingAssistantNames[assistant]);
+	return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+
+/** Checkbox turned off because the user declined the install. */
+export function turnedOffWithoutPluginMessage(assistants: SelfHealingAssistant[]): string {
+	return `Self-Healing was turned off because the Checkmarx Dev Assist Plugin is not installed for ${joinNames(assistants)}.`;
+}
+
+/** The plugin is installed for the selected assistant but Self-Healing is off. */
+export function pluginInstalledTurnOnMessage(assistants: SelfHealingAssistant[]): string {
+	return `The Checkmarx Dev Assist Plugin is installed for ${joinNames(assistants)}. Turn on Self-Healing?`;
+}
 
 /** The missing-plugin message naming the assistants that still need it ("GitHub Copilot and Claude Code"). */
 export function pluginNeededFor(assistants: SelfHealingAssistant[]): string {
@@ -133,6 +174,21 @@ export function pluginNeededFor(assistants: SelfHealingAssistant[]): string {
 /** "Claude Code is not installed..." for an install requested for an assistant that is missing. */
 export function assistantNotInstalledMessage(assistant: SelfHealingAssistant): string {
 	return `${selfHealingAssistantNames[assistant]} is not installed. Install it to use Checkmarx Self-Healing with it.`;
+}
+
+/** The VS Code extension that provides the assistant. */
+export function getSelfHealingAssistantExtensionId(assistant: SelfHealingAssistant): string {
+	if (assistant === "claude") {
+		return constants.claudeChatExtensionId;
+	}
+	return assistant === "codex" ? constants.codexChatExtensionId : constants.copilotChatExtensionId;
+}
+
+function installAssistantButton(assistant: SelfHealingAssistant): string {
+	if (assistant === "claude") {
+		return selfHealingMessages.installClaudeButton;
+	}
+	return assistant === "codex" ? selfHealingMessages.installCodexButton : selfHealingMessages.installCopilotButton;
 }
 
 let shownThisSession = false;
@@ -149,7 +205,7 @@ export function decideSelfHealingPrompt(state: SelfHealingPromptState): SelfHeal
 	if (!state.selfHealingEnabled || state.shownThisSession) {
 		return undefined;
 	}
-	if (!state.copilotInstalled && !state.claudeInstalled) {
+	if (!state.copilotInstalled && !state.claudeInstalled && !state.codexInstalled) {
 		return "installAssistant";
 	}
 	if (!state.pluginInstalled) {
@@ -497,11 +553,76 @@ export interface PluginDetectionOptions {
 	userDataDir?: string;
 }
 
-export type CxDevAssistInstallSource = "copilotCli" | "vscode" | "claudeCode";
+/** ~/.codex: where Codex keeps its config and plugins, for the terminal, the VS Code extension and the other hosts alike. */
+export function getCodexHomeDir(homeDir: string = os.homedir()): string {
+	const fromEnv = process.env.CODEX_HOME;
+	return homeDir === os.homedir() && fromEnv && fromEnv.trim() ? fromEnv : path.join(homeDir, ".codex");
+}
+
+/** ~/.codex/config.toml: [plugins."<name>@<marketplace>"] tables with `enabled = true|false`. */
+export function getCodexConfigPath(homeDir?: string): string {
+	return path.join(getCodexHomeDir(homeDir), "config.toml");
+}
+
+/** ~/.codex/plugins/cache/<marketplace>/<plugin>: the installed copy of a plugin. */
+export function getCodexPluginsCacheDir(homeDir?: string): string {
+	return path.join(getCodexHomeDir(homeDir), "plugins", "cache");
+}
+
+/** The `[plugins."cx-devassist@..."]` table names in a config.toml text, with their `enabled` value (default true). */
+export function parseCodexCxDevAssistPlugins(toml: string): Array<{ key: string; enabled: boolean }> {
+	const found: Array<{ key: string; enabled: boolean }> = [];
+	let current: { key: string; enabled: boolean } | undefined;
+	for (const rawLine of toml.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+		const line = rawLine.trim();
+		const header = /^\[\s*plugins\s*\.\s*(?:"([^"]+)"|'([^']+)')\s*\]$/.exec(line);
+		if (header) {
+			const key = header[1] ?? header[2];
+			current = key.toLowerCase().startsWith(`${constants.cxDevAssistPluginName}@`) ? { key, enabled: true } : undefined;
+			if (current) {
+				found.push(current);
+			}
+			continue;
+		}
+		if (line.startsWith("[")) {
+			current = undefined;
+			continue;
+		}
+		if (current && /^enabled\s*=\s*false\b/.test(line)) {
+			current.enabled = false;
+		}
+	}
+	return found;
+}
+
+/**
+ * The cached folder of an enabled cx-devassist plugin (any marketplace) in ~/.codex/config.toml, or undefined.
+ * Codex runs the same install in the terminal and in its VS Code extension. Never throws.
+ */
+export function getCodexPluginInstallPath(homeDir?: string): string | undefined {
+	try {
+		const toml = fs.readFileSync(getCodexConfigPath(homeDir), "utf8");
+		for (const plugin of parseCodexCxDevAssistPlugins(toml)) {
+			if (!plugin.enabled) {
+				continue;
+			}
+			const [name, marketplace] = plugin.key.split("@");
+			const folder = path.join(getCodexPluginsCacheDir(homeDir), marketplace, name);
+			if (fs.existsSync(folder)) {
+				return folder;
+			}
+		}
+	} catch {
+		// no config, or unreadable: not installed
+	}
+	return undefined;
+}
+
+export type CxDevAssistInstallSource = "copilotCli" | "vscode" | "claudeCode" | "codex";
 
 export interface CxDevAssistInstallLocation {
 	source: CxDevAssistInstallSource;
-	/** The Copilot CLI executable that reported the plugin, the installed.json that records a VS Code install, or Claude Code's plugin folder. */
+	/** The Copilot CLI executable that reported the plugin, the installed.json that records a VS Code install, Claude Code's plugin folder, or Codex's plugin cache folder. */
 	path: string;
 }
 
@@ -539,15 +660,15 @@ export async function getCopilotCliPluginLocation(): Promise<string | undefined>
 
 /**
  * Every place cx-devassist is installed: the Copilot CLI (`copilot plugin list --json`), VS Code's own
- * installs (installed.json, per profile) and Claude Code (~/.claude/plugins). With `assistant`, only that
- * assistant's installs ("copilot": the Copilot CLI and VS Code; "claude": Claude Code). Never throws.
+ * installs (installed.json, per profile), Claude Code (~/.claude/plugins) and Codex (~/.codex). With `assistant`,
+ * only that assistant's installs ("copilot": the Copilot CLI and VS Code; "claude": Claude Code; "codex": Codex). Never throws.
  */
 export async function getCxDevAssistInstallLocations(
 	options: PluginDetectionOptions = {},
 	assistant?: SelfHealingAssistant
 ): Promise<CxDevAssistInstallLocation[]> {
 	const locations: CxDevAssistInstallLocation[] = [];
-	if (assistant !== "claude") {
+	if (assistant === undefined || assistant === "copilot") {
 		const cliPath = await getCopilotCliPluginLocation();
 		if (cliPath) {
 			locations.push({ source: "copilotCli", path: cliPath });
@@ -556,10 +677,16 @@ export async function getCxDevAssistInstallLocations(
 			locations.push({ source: "vscode", path: file });
 		}
 	}
-	if (assistant !== "copilot") {
+	if (assistant === undefined || assistant === "claude") {
 		const claudePath = getClaudeCodePluginInstallPath(options.homeDir);
 		if (claudePath) {
 			locations.push({ source: "claudeCode", path: claudePath });
+		}
+	}
+	if (assistant === undefined || assistant === "codex") {
+		const codexPath = getCodexPluginInstallPath(options.homeDir);
+		if (codexPath) {
+			locations.push({ source: "codex", path: codexPath });
 		}
 	}
 	return locations;
@@ -579,6 +706,7 @@ const installSourceNames: Record<CxDevAssistInstallSource, string> = {
 	copilotCli: "Copilot CLI",
 	vscode: "VS Code",
 	claudeCode: "Claude Code",
+	codex: "Codex",
 };
 
 /** "Copilot CLI (<folder>)" / "VS Code (<installed.json or folder>)" / "Claude Code (<folder>)", joined with "; ". */
@@ -595,23 +723,26 @@ export function getPluginDetectionWatchPaths(context?: Pick<vscode.ExtensionCont
 	if (userDataDir) {
 		paths.push(...getVsCodeProfileInstalledPluginsPaths(userDataDir), getVsCodeAgentPluginsCachePath(userDataDir));
 	}
-	paths.push(getClaudeInstalledPluginsPath(), getClaudeSettingsPath());
+	paths.push(getClaudeInstalledPluginsPath(), getClaudeSettingsPath(), getCodexConfigPath());
 	return paths;
 }
 
 export async function getSelfHealingPromptState(context: vscode.ExtensionContext): Promise<SelfHealingPromptState> {
 	const copilotInstalled = isCopilotInstalled();
 	const claudeInstalled = isClaudeInstalled();
+	const codexInstalled = isCodexInstalled();
 	const userDataDir = getVsCodeUserDataDir(context);
 	// When the "AI Assistant" dropdown names an assistant, only that one's plugin counts.
 	const preferred = getPreferredSelfHealingAssistant();
 	const pluginInstalled =
 		(copilotInstalled && (!preferred || preferred === "copilot") && (await isCxDevAssistPluginAvailable({ userDataDir }, "copilot"))) ||
-		(claudeInstalled && (!preferred || preferred === "claude") && (await isCxDevAssistPluginAvailable({ userDataDir }, "claude")));
+		(claudeInstalled && (!preferred || preferred === "claude") && (await isCxDevAssistPluginAvailable({ userDataDir }, "claude"))) ||
+		(codexInstalled && (!preferred || preferred === "codex") && (await isCxDevAssistPluginAvailable({ userDataDir }, "codex")));
 	return {
 		selfHealingEnabled: isSelfHealingEnabled(),
 		copilotInstalled,
 		claudeInstalled,
+		codexInstalled,
 		pluginInstalled,
 		shownThisSession,
 	};
@@ -639,7 +770,8 @@ export async function maybeShowSelfHealingPrompt(context: vscode.ExtensionContex
 			.showInformationMessage(
 				selfHealingMessages.installAssistant,
 				selfHealingMessages.installCopilotButton,
-				selfHealingMessages.installClaudeButton
+				selfHealingMessages.installClaudeButton,
+				selfHealingMessages.installCodexButton
 			)
 			.then(async selection => {
 				try {
@@ -647,6 +779,8 @@ export async function maybeShowSelfHealingPrompt(context: vscode.ExtensionContex
 						await vscode.commands.executeCommand("extension.open", constants.copilotChatExtensionId);
 					} else if (selection === selfHealingMessages.installClaudeButton) {
 						await vscode.commands.executeCommand("extension.open", constants.claudeChatExtensionId);
+					} else if (selection === selfHealingMessages.installCodexButton) {
+						await vscode.commands.executeCommand("extension.open", constants.codexChatExtensionId);
 					}
 				} catch (error) {
 					currentLogs?.warn(`Self-Healing prompt action failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -661,12 +795,12 @@ export async function maybeShowSelfHealingPrompt(context: vscode.ExtensionContex
 
 /**
  * Called when the user turns Self-Healing ON, and when the "AI Assistant" dropdown changes while it is
- * already on. Other editors (Cursor, Windsurf, ...) are told it is not supported. Codex has no
+ * already on. Other editors (Cursor, Windsurf, ...) are told it is not supported. An assistant with no
  * Self-Healing plugin: the checkbox is turned off again and the user is told to switch assistants, on
  * both the checkbox toggle and a dropdown change, regardless of `checkPluginStatus`.
  *
  * With `checkPluginStatus` (dropdown changes only; the checkbox toggle passes false — see
- * onSelfHealingCheckboxChanged): every installed assistant (GitHub Copilot, Claude Code) is checked for
+ * onSelfHealingCheckboxChanged): every installed assistant (GitHub Copilot, Claude Code, Codex) is checked for
  * the cx-devassist plugin — all have it shows the ready message, any missing shows a popup naming them
  * with install and documentation buttons, and with no assistant extension detected, any plugin install
  * counts. Never throws.
@@ -685,7 +819,7 @@ export async function onSelfHealingTurnedOn(
 			return;
 		}
 		const choice = getSelfHealingAssistantChoice();
-		// Codex has no Self-Healing plugin: turn the checkbox off and ask the user to switch the assistant.
+		// An assistant with no Self-Healing plugin: turn the checkbox off and ask the user to switch the assistant.
 		if (choice.unsupported) {
 			turnOnRun++; // supersedes any in-flight plugin check
 			await setSelfHealingChecked(false);
@@ -702,11 +836,11 @@ export async function onSelfHealingTurnedOn(
 		const supportedInstalled = getInstalledSelfHealingAssistants();
 		// The "AI Assistant" dropdown names an assistant that is not installed: say so instead of checking another one.
 		if (choice.assistant && !supportedInstalled.includes(choice.assistant)) {
-			const claude = choice.assistant === "claude";
-			const button = claude ? selfHealingMessages.installClaudeButton : selfHealingMessages.installCopilotButton;
-			void vscode.window.showInformationMessage(assistantNotInstalledMessage(choice.assistant), button).then(async selection => {
+			const missingAssistant = choice.assistant;
+			const button = installAssistantButton(missingAssistant);
+			void vscode.window.showInformationMessage(assistantNotInstalledMessage(missingAssistant), button).then(async selection => {
 				if (selection === button) {
-					await vscode.commands.executeCommand("extension.open", claude ? constants.claudeChatExtensionId : constants.copilotChatExtensionId);
+					await vscode.commands.executeCommand("extension.open", getSelfHealingAssistantExtensionId(missingAssistant));
 				}
 			});
 			return;
@@ -722,18 +856,43 @@ export async function onSelfHealingTurnedOn(
 			}
 		} else if (!(await isCxDevAssistPluginAvailable({ userDataDir }))) {
 			// No assistant extension detected: the plugin may still be installed for the CLI, so any install counts.
-			missing.push(...(["copilot", "claude"] as SelfHealingAssistant[]));
+			missing.push(...allSelfHealingAssistants);
 		}
 		// A newer check (the checkbox or the dropdown changed meanwhile) owns the message: a stale one would pile up as a toast.
 		if (run !== turnOnRun) {
 			return;
 		}
+		const enabled = isSelfHealingEnabled();
 		if (missing.length === 0) {
-			void vscode.window.showInformationMessage(selfHealingMessages.pluginReady);
+			if (enabled) {
+				void vscode.window.showInformationMessage(
+					installed.includes("codex") ? `${selfHealingMessages.pluginReady} ${selfHealingMessages.codexTrustHint}` : selfHealingMessages.pluginReady
+				);
+				return;
+			}
+			// Self-Healing is off but everything it needs is in place: offer to turn it on.
+			void vscode.window
+				.showInformationMessage(pluginInstalledTurnOnMessage(installed), selfHealingMessages.enableSelfHealingButton)
+				.then(async selection => {
+					if (selection === selfHealingMessages.enableSelfHealingButton) {
+						await enableSelfHealing();
+					}
+				});
 			return;
 		}
 		// With a single missing assistant the popup installs for exactly that one; with several it installs for all.
 		const installTarget: SelfHealingInstallTarget | undefined = installed.length === 0 ? undefined : missing.length === 1 ? missing[0] : "all";
+		// Self-Healing is on and the plugin is missing: say what is about to be installed and ask. Declining turns it off again.
+		if (enabled && installed.length > 0) {
+			const continued = await installCxDevAssistPluginWithConfirmation(context, installTarget);
+			if (!continued && run === turnOnRun && isSelfHealingEnabled()) {
+				promptArmed = false;
+				await setSelfHealingChecked(false);
+				syncIdeOnboardingProperties(logs ?? currentLogs);
+				void vscode.window.showInformationMessage(turnedOffWithoutPluginMessage(missing));
+			}
+			return;
+		}
 		const guideAssistant: SelfHealingAssistant = missing.length === 1 ? missing[0] : "copilot";
 		const message = installed.length === 0 ? selfHealingMessages.pluginNeeded : pluginNeededFor(missing);
 		void vscode.window
@@ -760,6 +919,9 @@ export async function onSelfHealingTurnedOn(
 
 /** The documentation page for installing the plugin with the assistant's own tools. */
 function installGuideUrl(assistant: SelfHealingAssistant): string {
+	if (assistant === "codex") {
+		return DOC_LINKS.codexPluginUrl;
+	}
 	return assistant === "claude" ? DOC_LINKS.claudePluginUrl : DOC_LINKS.copilotCliPluginUrl;
 }
 
@@ -951,11 +1113,69 @@ export function setClaudeCliDeps(deps?: CopilotCliDeps): void {
 	claudeCliDeps = deps ?? defaultClaudeCliDeps;
 }
 
-/** `<cli> plugin marketplace add ...`, then `<cli> plugin install ...`; the install result decides. */
+/**
+ * The Codex CLI: `codex` on PATH, else the native binary the Codex VS Code extension ships in
+ * <extension folder>/bin/<platform>/codex(.exe). On Windows codex.exe is preferred over npm's codex.cmd.
+ */
+export function findCodexCli(
+	envPath: string = process.env.PATH ?? "",
+	extensionPath: string | undefined = vscode.extensions?.getExtension(constants.codexChatExtensionId)?.extensionPath,
+	platform: NodeJS.Platform = process.platform
+): string | undefined {
+	const names = platform === "win32" ? ["codex.exe", "codex.cmd"] : ["codex"];
+	const dirs = envPath.split(path.delimiter).filter(Boolean);
+	if (extensionPath) {
+		try {
+			const binDir = path.join(extensionPath, "bin");
+			for (const entry of fs.readdirSync(binDir, { withFileTypes: true })) {
+				if (entry.isDirectory()) {
+					dirs.push(path.join(binDir, entry.name));
+				}
+			}
+		} catch {
+			// the extension ships no bin folder: PATH only
+		}
+	}
+	for (const d of dirs) {
+		for (const name of names) {
+			const candidate = path.join(d, name);
+			if (isFile(candidate)) {
+				return candidate;
+			}
+		}
+	}
+	return undefined;
+}
+
+const defaultCodexCliDeps: CopilotCliDeps = {
+	find: () => findCodexCli(),
+	run: runCopilotCli,
+};
+let codexCliDeps = defaultCodexCliDeps;
+
+/** For tests only: replaces how the Codex CLI is found and run (undefined restores the default). */
+export function setCodexCliDeps(deps?: CopilotCliDeps): void {
+	codexCliDeps = deps ?? defaultCodexCliDeps;
+}
+
+function cliDepsFor(assistant: SelfHealingAssistant): CopilotCliDeps {
+	if (assistant === "codex") {
+		return codexCliDeps;
+	}
+	return assistant === "claude" ? claudeCliDeps : copilotCliDeps;
+}
+
+function cliInstallArgsFor(assistant: SelfHealingAssistant): readonly (readonly string[])[] {
+	if (assistant === "codex") {
+		return constants.cxDevAssistCodexPluginCliInstallArgs;
+	}
+	return assistant === "claude" ? constants.cxDevAssistClaudePluginCliInstallArgs : constants.cxDevAssistPluginCliInstallArgs;
+}
+
+/** `<cli> plugin marketplace add ...`, then `<cli> plugin install|add ...`; the install result decides. */
 async function installWithAssistantCli(assistant: SelfHealingAssistant, cli: string): Promise<CopilotCliResult> {
-	const deps = assistant === "claude" ? claudeCliDeps : copilotCliDeps;
-	const [addArgs, installArgs] =
-		assistant === "claude" ? constants.cxDevAssistClaudePluginCliInstallArgs : constants.cxDevAssistPluginCliInstallArgs;
+	const deps = cliDepsFor(assistant);
+	const [addArgs, installArgs] = cliInstallArgsFor(assistant) as string[][];
 	const added = await deps.run(cli, addArgs);
 	if (!added.ok) {
 		// Usually the marketplace is already added; the install below reports any real problem
@@ -1023,13 +1243,48 @@ async function restoreSelfHealingCheckbox(context: vscode.ExtensionContext): Pro
 	await context.globalState.update(key, undefined);
 }
 
+/** The assistants that have the plugin, in a fixed order, from the places it was found. */
+export function assistantsFromInstallLocations(locations: CxDevAssistInstallLocation[]): SelfHealingAssistant[] {
+	const assistants: SelfHealingAssistant[] = [];
+	const has = (source: CxDevAssistInstallSource) => locations.some(location => location.source === source);
+	if (has("copilotCli") || has("vscode")) {
+		assistants.push("copilot");
+	}
+	if (has("claudeCode")) {
+		assistants.push("claude");
+	}
+	if (has("codex")) {
+		assistants.push("codex");
+	}
+	return assistants;
+}
+
+/**
+ * The Self-Healing state sentence for the assistants that have the plugin ("GitHub Copilot and Codex"). Codex
+ * gets a reminder to trust its hooks, because Codex skips plugin hooks until they are trusted. Without any
+ * assistant (nothing detected) it keeps the general sentence.
+ */
+export function selfHealingStateMessage(kind: "active" | "off", assistants?: SelfHealingAssistant[]): string {
+	const general = kind === "active" ? selfHealingMessages.selfHealingActive : selfHealingMessages.selfHealingOff;
+	if (!assistants || assistants.length === 0) {
+		return general;
+	}
+	const names = assistants.map(assistant => selfHealingAssistantNames[assistant]);
+	const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+	const sentence =
+		kind === "active"
+			? `Self-Healing is active for code generated by ${list} in VS Code.`
+			: `Turn on Self-Healing to automatically fix code generated by ${list} in VS Code.`;
+	return kind === "active" && assistants.includes("codex") ? `${sentence} ${selfHealingMessages.codexTrustHint}` : sentence;
+}
+
 /**
  * Shows a plugin-installed message followed by the Self-Healing state. No buttons while Self-Healing is on;
- * an Enable Self-Healing button while it is off.
+ * an Enable Self-Healing button while it is off. `assistants` limits the state sentence to those that have the plugin.
  */
-async function showPluginInstalledMessage(baseMessage: string): Promise<void> {
+async function showPluginInstalledMessage(baseMessage: string, assistants?: SelfHealingAssistant[]): Promise<void> {
 	if (isSelfHealingEnabled()) {
-		await vscode.window.showInformationMessage(`${baseMessage} ${selfHealingMessages.selfHealingActive}`);
+		await vscode.window.showInformationMessage(`${baseMessage} ${selfHealingStateMessage("active", assistants)}`);
 		return;
 	}
 	if (!isIdeOnboardingAuthenticated()) {
@@ -1038,7 +1293,7 @@ async function showPluginInstalledMessage(baseMessage: string): Promise<void> {
 		return;
 	}
 	const selection = await vscode.window.showInformationMessage(
-		`${baseMessage} ${selfHealingMessages.selfHealingOff}`,
+		`${baseMessage} ${selfHealingStateMessage("off", assistants)}`,
 		selfHealingMessages.enableSelfHealingButton
 	);
 	if (selection === selfHealingMessages.enableSelfHealingButton) {
@@ -1059,12 +1314,13 @@ function markPluginInstalled(): void {
  */
 export async function onPluginDetectionChanged(context: Pick<vscode.ExtensionContext, "globalStorageUri">): Promise<void> {
 	try {
-		const detected = await isCxDevAssistPluginAvailable({ userDataDir: getVsCodeUserDataDir(context) });
+		const locations = await getCxDevAssistInstallLocations({ userDataDir: getVsCodeUserDataDir(context) });
+		const detected = locations.length > 0;
 		const wasDetected = pluginDetected;
 		pluginDetected = detected;
 		if (detected && wasDetected === false && isIdeOnboardingAuthenticated() && !installedConfirmationShown) {
 			installedConfirmationShown = true;
-			await showPluginInstalledMessage(selfHealingMessages.pluginInstalledDetected);
+			await showPluginInstalledMessage(selfHealingMessages.pluginInstalledDetected, assistantsFromInstallLocations(locations));
 		}
 	} catch (error) {
 		currentLogs?.warn(`Self-Healing plugin detection failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -1085,21 +1341,26 @@ interface InstallOutcome {
  * is the only CLI there is.
  */
 async function resolveInstallTargets(requested?: SelfHealingInstallTarget): Promise<SelfHealingAssistant[]> {
-	if (requested === "copilot" || requested === "claude") {
+	if (requested === "copilot" || requested === "claude" || requested === "codex") {
 		return [requested];
 	}
 	const installed = getInstalledSelfHealingAssistants();
 	if (requested !== "all") {
 		const preferred = getPreferredSelfHealingAssistant();
-		if (preferred && installed.includes(preferred)) {
+		if (preferred) {
 			return [preferred];
 		}
 	}
 	if (installed.length > 0) {
 		return installed;
 	}
-	if (!(await copilotCliDeps.find()) && (await claudeCliDeps.find())) {
-		return ["claude"];
+	if (!(await copilotCliDeps.find())) {
+		if (await claudeCliDeps.find()) {
+			return ["claude"];
+		}
+		if (await codexCliDeps.find()) {
+			return ["codex"];
+		}
 	}
 	return ["copilot"];
 }
@@ -1116,7 +1377,7 @@ async function installForAssistant(
 		currentLogs?.info(alreadyInstalledMessage(locations));
 		return { assistant, status: "already" };
 	}
-	const cli = await (assistant === "claude" ? claudeCliDeps : copilotCliDeps).find();
+	const cli = await cliDepsFor(assistant).find();
 	if (!cli) {
 		if (explicit && !isSelfHealingAssistantInstalled(assistant)) {
 			currentLogs?.info(`${name} is not installed; cannot install the Checkmarx Dev Assist Plugin for it`);
@@ -1125,7 +1386,7 @@ async function installForAssistant(
 		currentLogs?.info(`${name} CLI not available; showing documentation link for installing cx-devassist`);
 		return { assistant, status: "noCli" };
 	}
-	const title = assistant === "claude" ? `Installing the Checkmarx Dev Assist Plugin for ${name}...` : selfHealingMessages.installingPlugin;
+	const title = assistant === "copilot" ? selfHealingMessages.installingPlugin : `Installing the Checkmarx Dev Assist Plugin for ${name}...`;
 	const result = await vscode.window.withProgress(
 		{ location: vscode.ProgressLocation.Notification, title },
 		() => installWithAssistantCli(assistant, cli)
@@ -1151,17 +1412,26 @@ async function openInstallGuide(assistant: SelfHealingAssistant): Promise<void> 
 /** The messages for the install of ONE assistant. For GitHub Copilot they are the ones Self-Healing always showed. */
 async function reportInstallOutcome(outcome: InstallOutcome): Promise<void> {
 	const { assistant } = outcome;
-	const claude = assistant === "claude";
 	switch (outcome.status) {
 		case "already":
-			await showPluginInstalledMessage(selfHealingMessages.pluginAlreadyInstalled);
+			await showPluginInstalledMessage(selfHealingMessages.pluginAlreadyInstalled, [assistant]);
 			return;
 		case "installed":
-			void vscode.window.showInformationMessage(claude ? selfHealingMessages.pluginInstalledClaude : selfHealingMessages.pluginInstalled);
+			void vscode.window.showInformationMessage(
+				assistant === "codex"
+					? selfHealingMessages.pluginInstalledCodex
+					: assistant === "claude"
+						? selfHealingMessages.pluginInstalledClaude
+						: selfHealingMessages.pluginInstalled
+			);
 			return;
 		case "noCli": {
 			const selection = await vscode.window.showInformationMessage(
-				claude ? selfHealingMessages.claudeCliMissing : selfHealingMessages.copilotCliMissing,
+				assistant === "codex"
+					? selfHealingMessages.codexCliMissing
+					: assistant === "claude"
+						? selfHealingMessages.claudeCliMissing
+						: selfHealingMessages.copilotCliMissing,
 				selfHealingMessages.installationGuideButton
 			);
 			if (selection === selfHealingMessages.installationGuideButton) {
@@ -1171,7 +1441,11 @@ async function reportInstallOutcome(outcome: InstallOutcome): Promise<void> {
 		}
 		case "failed": {
 			const selection = await vscode.window.showWarningMessage(
-				claude ? selfHealingMessages.installFailedGuideClaude : selfHealingMessages.installFailedGuide,
+				assistant === "codex"
+					? selfHealingMessages.installFailedGuideCodex
+					: assistant === "claude"
+						? selfHealingMessages.installFailedGuideClaude
+						: selfHealingMessages.installFailedGuide,
 				selfHealingMessages.installationGuideButton,
 				selfHealingMessages.showLogsButton
 			);
@@ -1183,10 +1457,10 @@ async function reportInstallOutcome(outcome: InstallOutcome): Promise<void> {
 			return;
 		}
 		case "assistantMissing": {
-			const button = claude ? selfHealingMessages.installClaudeButton : selfHealingMessages.installCopilotButton;
+			const button = installAssistantButton(assistant);
 			const selection = await vscode.window.showInformationMessage(assistantNotInstalledMessage(assistant), button);
 			if (selection === button) {
-				await vscode.commands.executeCommand("extension.open", claude ? constants.claudeChatExtensionId : constants.copilotChatExtensionId);
+				await vscode.commands.executeCommand("extension.open", getSelfHealingAssistantExtensionId(assistant));
 			}
 			return;
 		}
@@ -1213,13 +1487,14 @@ async function reportInstallSummary(outcomes: InstallOutcome[]): Promise<void> {
 		}
 		return;
 	}
-	await showPluginInstalledMessage(text);
+	const withPlugin = outcomes.filter(outcome => outcome.status === "installed" || outcome.status === "already").map(outcome => outcome.assistant);
+	await showPluginInstalledMessage(text, withPlugin);
 }
 
 /**
- * Installs cx-devassist silently, without asking first, for GitHub Copilot and/or Claude Code (see
+ * Installs cx-devassist silently, without asking first, for GitHub Copilot, Claude Code and/or Codex (see
  * resolveInstallTargets). An existing install is reported instead of installing again; otherwise it installs
- * with the assistant's own CLI (`copilot plugin ...` / `claude plugin ...`, which VS Code and the terminal
+ * with the assistant's own CLI (`copilot plugin ...` / `claude plugin ...` / `codex plugin ...`, which VS Code and the terminal
  * share). Without that CLI, or when the install fails, it shows a message with the installation guide link.
  * One assistant gets its own messages; several get one summary. Never throws.
  */
@@ -1229,7 +1504,7 @@ export async function installCxDevAssistPluginInVsCode(
 ): Promise<void> {
 	try {
 		const targets = await resolveInstallTargets(requested);
-		const explicit = requested === "copilot" || requested === "claude";
+		const explicit = requested === "copilot" || requested === "claude" || requested === "codex";
 		const outcomes: InstallOutcome[] = [];
 		for (const assistant of targets) {
 			outcomes.push(await installForAssistant(assistant, context, explicit));
@@ -1244,8 +1519,59 @@ export async function installCxDevAssistPluginInVsCode(
 	}
 }
 
+let installInProgress = false;
+
 /**
- * Checkmarx Self-Healing drives the cx-devassist plugin inside GitHub Copilot and Claude Code in Visual Studio
+ * The install link, the install buttons and the checkbox all come here: before anything is installed the user is
+ * told which assistant gets the plugin and which commands run, and can continue, open the guide or cancel.
+ * Returns false when the user did not continue (cancelled, or opened the guide), true otherwise (installed, already
+ * installed, or the install ran and reported its own result). Never throws.
+ */
+export async function installCxDevAssistPluginWithConfirmation(
+	context?: Pick<vscode.ExtensionContext, "globalStorageUri">,
+	requested?: SelfHealingInstallTarget
+): Promise<boolean> {
+	try {
+		const targets = await resolveInstallTargets(requested);
+		const missing: SelfHealingAssistant[] = [];
+		for (const assistant of targets) {
+			if ((await getCxDevAssistInstallLocations({ userDataDir: getVsCodeUserDataDir(context) }, assistant)).length === 0) {
+				missing.push(assistant);
+			}
+		}
+		if (missing.length > 0) {
+			const selection = await vscode.window.showInformationMessage(
+				installConfirmationTitle(missing),
+								selfHealingInstallMessages.installButton,
+				selfHealingMessages.installationGuideButton
+			);
+			if (selection === selfHealingMessages.installationGuideButton) {
+				await openInstallGuide(missing[0]);
+				return false;
+			}
+			if (selection !== selfHealingInstallMessages.installButton) {
+				return false;
+			}
+		}
+		if (installInProgress) {
+			void vscode.window.showInformationMessage(selfHealingInstallMessages.inProgress);
+			return true;
+		}
+		installInProgress = true;
+		try {
+			await installCxDevAssistPluginInVsCode(context, requested);
+		} finally {
+			installInProgress = false;
+		}
+		return true;
+	} catch (error) {
+		currentLogs?.error(`${selfHealingMessages.pluginInstallFailed} ${error instanceof Error ? error.message : String(error)}`);
+		return false;
+	}
+}
+
+/**
+ * Checkmarx Self-Healing drives the cx-devassist plugin inside GitHub Copilot, Claude Code and Codex in Visual Studio
  * Code (stable and Insiders) only. The same extension also runs in VS Code forks (Cursor, Windsurf, Kiro,
  * Devin, ...), where it must do nothing: above all it must not write the shared
  * ~/.checkmarx/cx-onboarding-ide.properties, or a fork's setting would overwrite the user's VS Code choice.
@@ -1312,16 +1638,6 @@ async function syncAuthFromSecrets(context: vscode.ExtensionContext, logs: Logs)
 		logs.warn(`Could not update the Self-Healing checkbox: ${error instanceof Error ? error.message : String(error)}`);
 	}
 	syncIdeOnboardingProperties(logs);
-}
-
-function sendSelfHealingTelemetry(enabled: boolean): void {
-	try {
-		Promise.resolve(
-			cx.setUserEventDataForLogs("settings", enabled ? "selfHealingEnabled" : "selfHealingDisabled", "", "")
-		).catch(() => undefined);
-	} catch {
-		// Telemetry is best effort
-	}
 }
 
 /**
@@ -1399,11 +1715,10 @@ async function onSelfHealingCheckboxChanged(context: vscode.ExtensionContext, lo
 			return;
 		}
 		syncIdeOnboardingProperties(logs);
-		sendSelfHealingTelemetry(enabled);
 		if (enabled) {
-			// Checking the box first catches an unsupported assistant (Codex), without the plugin ready message.
+			// Checking the box first catches an unsupported assistant, without the plugin ready message.
 			await onSelfHealingTurnedOn(context, logs, undefined, false);
-			// Codex turns the box off again: do not arm (or show) the install prompt for a disabled feature.
+			// An unsupported assistant turns the box off again: do not arm (or show) the install prompt for a disabled feature.
 			promptArmed = isSelfHealingEnabled();
 			if (promptArmed) {
 				// At most one install popup per session: no assistant installed, or the plugin missing for the selected one.
@@ -1423,7 +1738,7 @@ async function onSelfHealingCheckboxChanged(context: vscode.ExtensionContext, lo
 function registerSelfHealingListeners(context: vscode.ExtensionContext, logs: Logs): void {
 	context.subscriptions.push(
 		vscode.commands.registerCommand(commands.installCxDevAssistPlugin, (target?: unknown) =>
-			installCxDevAssistPluginInVsCode(context, parseSelfHealingInstallTarget(target))
+			installCxDevAssistPluginWithConfirmation(context, parseSelfHealingInstallTarget(target))
 		)
 	);
 
@@ -1432,7 +1747,6 @@ function registerSelfHealingListeners(context: vscode.ExtensionContext, logs: Lo
 			// Changing the "AI Assistant" dropdown while Self-Healing is on re-checks the plugin for that assistant.
 			if (
 				event.affectsConfiguration(`${constants.getAiAssistantConfigSection()}.${constants.aiAssistantConfigKey}`) &&
-				isSelfHealingEnabled() &&
 				isIdeOnboardingAuthenticated()
 			) {
 				void onSelfHealingTurnedOn(context, logs);
