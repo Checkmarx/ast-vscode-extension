@@ -966,7 +966,7 @@
           "Checkmarx.AI Assistant": {
             "type": "string",
             "description": "AI Assistant",
-            "markdownDescription": "Select the AI Assistant to use for remediation and for Checkmarx Self-Healing (the Checkmarx Dev Assist Plugin is installed for this assistant). For non-VS Code IDEs (Cursor, Windsurf, Kiro), when **Prefer Native AI Assistant** is enabled this setting is ignored.",
+            "markdownDescription": "Choose the AI assistant used for remediation and Checkmarx Self-Healing. In Cursor, Windsurf, and Kiro, this setting is ignored when **Prefer Native AI Assistant** is enabled.",
             "enum": [
               "Copilot",
               "Claude",
