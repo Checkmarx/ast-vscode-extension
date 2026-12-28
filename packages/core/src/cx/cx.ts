@@ -309,7 +309,7 @@ export class Cx implements CxPlatform {
         config.additionalParameters = vscode.workspace
             .getConfiguration("checkmarxOne")
             .get("additionalParams") as string;
-        const agentName = isIDE(constants.kiroAgent) ? constants.kiroAgent : isIDE(constants.cursorAgent) ? constants.cursorAgent : (isIDE(constants.devinNextAgent) || isIDE(constants.devinAgent)) ? constants.devinAgent : (isIDE(constants.windsurfNextAgent) || isIDE(constants.windsurfAgent)) ? constants.windsurfAgent : constants.vsCodeAgent;
+        const agentName = isIDE(constants.antigravityAgent) ? constants.antigravityAgent : isIDE(constants.kiroAgent) ? constants.kiroAgent : isIDE(constants.cursorAgent) ? constants.cursorAgent : (isIDE(constants.devinNextAgent) || isIDE(constants.devinAgent)) ? constants.devinAgent : (isIDE(constants.windsurfNextAgent) || isIDE(constants.windsurfAgent)) ? constants.windsurfAgent : constants.vsCodeAgent;
         const version = this.getPackageVersion();
         config.agentName = version ? `${agentName}_${version}` : agentName;
         console.log(`Package version from VSCODE Plugin  ${config.agentName}: ${config.agentName}`);
