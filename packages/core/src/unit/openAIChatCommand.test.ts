@@ -188,6 +188,377 @@ describe("CopilotChatCommand", () => {
     });
   });
 
+  describe("handleWindsurfIDE", () => {
+    const delayed = (ms: number) => () => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+    it("should keep the prompt on the clipboard until a slow paste keystroke has been delivered", async () => {
+      const clock = sandbox.useFakeTimers();
+      const execute = sandbox.stub(vscode.commands, "executeCommand").resolves();
+      sandbox.stub(vscode.env.clipboard, "readText").resolves("previously copied text");
+      let clipboard = "previously copied text";
+      const write = sandbox.stub(vscode.env.clipboard, "writeText").callsFake(async (text: string) => { clipboard = text; });
+      const prompt = "Remediation prompt";
+      let clipboardAtPaste: string | undefined;
+      // Simulate a cold PowerShell start: Ctrl+V lands 3s after spawn, longer than the old fixed wait.
+      const paste = sandbox.stub(copilotChatCommand, "pasteCmd" as any).callsFake(async () => {
+        await delayed(3000)();
+        clipboardAtPaste = clipboard;
+      });
+      const enter = sandbox.stub(copilotChatCommand, "pressEnter" as any).callsFake(delayed(500));
+
+      const pending = copilotChatCommand["handleWindsurfIDE"](prompt);
+      await clock.tickAsync(6000);
+      await pending;
+
+      sinon.assert.calledWithExactly(execute.firstCall, "windsurf.prioritized.chat.openNewConversation");
+      expect(clipboardAtPaste).to.equal(prompt);
+      sinon.assert.callOrder(paste, enter);
+      sinon.assert.calledWithExactly(write.firstCall, prompt);
+      sinon.assert.calledWithExactly(write.lastCall, "previously copied text");
+      sinon.assert.calledTwice(write);
+    });
+
+    it("should not press Enter until the paste keystroke has finished", async () => {
+      const clock = sandbox.useFakeTimers();
+      sandbox.stub(vscode.commands, "executeCommand").resolves();
+      sandbox.stub(vscode.env.clipboard, "readText").resolves("original");
+      sandbox.stub(vscode.env.clipboard, "writeText").resolves();
+      let pasteDone = false;
+      let pasteDoneWhenEnterPressed: boolean | undefined;
+      sandbox.stub(copilotChatCommand, "pasteCmd" as any).callsFake(async () => {
+        await delayed(2000)();
+        pasteDone = true;
+      });
+      sandbox.stub(copilotChatCommand, "pressEnter" as any).callsFake(async () => {
+        pasteDoneWhenEnterPressed = pasteDone;
+      });
+
+      const pending = copilotChatCommand["handleWindsurfIDE"]("prompt");
+      await clock.tickAsync(5000);
+      await pending;
+
+      expect(pasteDoneWhenEnterPressed).to.be.true;
+    });
+
+    it("should not press Enter and should log when the paste keystroke fails", async () => {
+      const clock = sandbox.useFakeTimers();
+      const error = new Error("powershell keystroke exited with code 1");
+      sandbox.stub(vscode.commands, "executeCommand").resolves();
+      sandbox.stub(vscode.env.clipboard, "readText").resolves("original");
+      sandbox.stub(vscode.env.clipboard, "writeText").resolves();
+      sandbox.stub(copilotChatCommand, "pasteCmd" as any).rejects(error);
+      const enter = sandbox.stub(copilotChatCommand, "pressEnter" as any);
+
+      const pending = copilotChatCommand["handleWindsurfIDE"]("prompt");
+      await clock.tickAsync(2000);
+      await pending;
+
+      sinon.assert.notCalled(enter);
+      sinon.assert.calledWithExactly(mockLogs.error, `Failed to programmatically paste: ${error}`);
+    });
+  });
+
+  describe("overlapping chat requests", () => {
+    let originalAppName: string;
+
+    beforeEach(() => {
+      originalAppName = (vscode.env as any).appName;
+      (vscode.env as any).appName = "Windsurf";
+      sandbox.stub(vscode.workspace, "getConfiguration").returns({ get: (_key: string, def: any) => def } as any);
+    });
+
+    afterEach(() => {
+      (vscode.env as any).appName = originalAppName;
+    });
+
+    it("should paste each request's own prompt and restore the user's clipboard when clicks overlap", async () => {
+      const clock = sandbox.useFakeTimers();
+      sandbox.stub(vscode.commands, "executeCommand").resolves();
+      let clipboard = "user copied text";
+      sandbox.stub(vscode.env.clipboard, "readText").callsFake(async () => clipboard);
+      sandbox.stub(vscode.env.clipboard, "writeText").callsFake(async (text: string) => { clipboard = text; });
+      const pasted: string[] = [];
+      sandbox.stub(copilotChatCommand, "pasteCmd" as any).callsFake(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        pasted.push(clipboard);
+      });
+      sandbox.stub(copilotChatCommand, "pressEnter" as any).resolves();
+
+      const first = copilotChatCommand["openChatWithPrompt"]("prompt A");
+      await clock.tickAsync(100);
+      const second = copilotChatCommand["openChatWithPrompt"]("prompt B");
+      await clock.tickAsync(10000);
+      await Promise.all([first, second]);
+
+      expect(pasted).to.deep.equal(["prompt A", "prompt B"]);
+      expect(clipboard).to.equal("user copied text");
+    });
+
+    describe("when a timed-out keystroke helper cannot be confirmed stopped", () => {
+      const { EventEmitter } = require("events");
+      let originalPlatform: NodeJS.Platform;
+      let spawnStub: sinon.SinonStub;
+      let execute: sinon.SinonStub;
+      let write: sinon.SinonStub;
+      let stuckHelper: any;
+
+      const makeChild = () => {
+        const child = new EventEmitter();
+        child.pid = 4242;
+        child.kill = sandbox.stub().returns(false);
+        return child;
+      };
+      const settle = <T>(p: Promise<T>) => {
+        const state: { done: boolean; error?: Error } = { done: false };
+        p.then(() => { state.done = true; }, (e: Error) => { state.done = true; state.error = e; });
+        return state;
+      };
+
+      beforeEach(() => {
+        originalPlatform = process.platform;
+        Object.defineProperty(process, "platform", { value: "win32", writable: true });
+        execute = sandbox.stub(vscode.commands, "executeCommand").resolves();
+        let clipboard = "user copied text";
+        sandbox.stub(vscode.env.clipboard, "readText").callsFake(async () => clipboard);
+        write = sandbox.stub(vscode.env.clipboard, "writeText").callsFake(async (text: string) => { clipboard = text; });
+        stuckHelper = makeChild();
+        spawnStub = sandbox.stub(require("child_process"), "spawn");
+        // First helper hangs: both kill attempts fail and it never exits.
+        spawnStub.onFirstCall().returns(stuckHelper);
+        // Later helpers behave normally and exit successfully.
+        spawnStub.callsFake(() => {
+          const child = makeChild();
+          setTimeout(() => child.emit("exit", 0, null), 50);
+          return child;
+        });
+      });
+
+      afterEach(() => {
+        Object.defineProperty(process, "platform", { value: originalPlatform, writable: true });
+      });
+
+      it("should block queued and new requests until the helper exits, then allow a fresh request", async () => {
+        const clock = sandbox.useFakeTimers();
+
+        const first = settle(copilotChatCommand["openChatWithPrompt"]("prompt A"));
+        const second = settle(copilotChatCommand["openChatWithPrompt"]("prompt B"));
+        await clock.tickAsync(15000);
+
+        // Both kill attempts were made and failed; no exit event arrived.
+        sinon.assert.calledTwice(stuckHelper.kill);
+        sinon.assert.calledWithExactly(stuckHelper.kill.secondCall, "SIGKILL");
+        // The first request reports the failure instead of hanging.
+        expect(first.done).to.be.true;
+        sinon.assert.calledWithMatch(mockLogs.error, /could not be confirmed stopped/);
+        sinon.assert.notCalled(vscode.window.showErrorMessage as sinon.SinonStub);
+        // The queued request is skipped and logged without notifying the customer.
+        expect(second.done).to.be.true;
+        expect(second.error).to.be.undefined;
+        sinon.assert.calledWithExactly(mockLogs.warn, "Chat request blocked: 1 keystroke helper(s) not confirmed stopped");
+        sinon.assert.calledOnce(execute);
+        sinon.assert.calledOnce(write);
+        sinon.assert.neverCalledWith(write, "prompt B");
+        sinon.assert.calledOnce(spawnStub);
+
+        // A new request is blocked as well.
+        const third = settle(copilotChatCommand["openChatWithPrompt"]("prompt C"));
+        await clock.tickAsync(5000);
+        expect(third.done).to.be.true;
+        expect(third.error).to.be.undefined;
+        sinon.assert.notCalled(vscode.window.showErrorMessage as sinon.SinonStub);
+        sinon.assert.calledOnce(execute);
+        sinon.assert.neverCalledWith(write, "prompt C");
+        sinon.assert.calledOnce(spawnStub);
+
+        // Once the original helper's exit is observed, a fresh request proceeds.
+        stuckHelper.emit("exit", null, "SIGKILL");
+        const fourth = settle(copilotChatCommand["openChatWithPrompt"]("prompt D"));
+        await clock.tickAsync(5000);
+
+        expect(fourth.done).to.be.true;
+        expect(fourth.error).to.be.undefined;
+        sinon.assert.calledTwice(execute);
+        sinon.assert.calledWithExactly(execute.secondCall, "windsurf.prioritized.chat.openNewConversation");
+        sinon.assert.calledWith(write, "prompt D");
+        // Paste and Enter helpers both ran for the fresh request: automatic submission preserved.
+        sinon.assert.calledThrice(spawnStub);
+        expect(spawnStub.secondCall.args[1].join(" ")).to.include("^v");
+        expect(spawnStub.thirdCall.args[1].join(" ")).to.include("{ENTER}");
+      });
+
+      it("should not block when a timed-out helper is confirmed stopped", async () => {
+        const clock = sandbox.useFakeTimers();
+        stuckHelper.kill.returns(true);
+
+        const first = settle(copilotChatCommand["openChatWithPrompt"]("prompt A"));
+        await clock.tickAsync(10400);
+        stuckHelper.emit("exit", null, "SIGTERM");
+        await clock.tickAsync(100);
+        expect(first.done).to.be.true;
+
+        const second = settle(copilotChatCommand["openChatWithPrompt"]("prompt B"));
+        await clock.tickAsync(5000);
+
+        expect(second.done).to.be.true;
+        expect(second.error).to.be.undefined;
+        sinon.assert.calledWith(write, "prompt B");
+        sinon.assert.calledTwice(execute);
+      });
+    });
+
+    it("should still run the next request when the previous one fails", async () => {
+      const clock = sandbox.useFakeTimers();
+      sandbox.stub(vscode.commands, "executeCommand").resolves();
+      sandbox.stub(vscode.env.clipboard, "readText").resolves("original");
+      sandbox.stub(vscode.env.clipboard, "writeText").resolves();
+      const paste = sandbox.stub(copilotChatCommand, "pasteCmd" as any);
+      paste.onFirstCall().rejects(new Error("paste failed"));
+      paste.onSecondCall().resolves();
+      const enter = sandbox.stub(copilotChatCommand, "pressEnter" as any).resolves();
+
+      const first = copilotChatCommand["openChatWithPrompt"]("prompt A");
+      const second = copilotChatCommand["openChatWithPrompt"]("prompt B");
+      await clock.tickAsync(10000);
+      await Promise.all([first, second]);
+
+      sinon.assert.calledTwice(paste);
+      sinon.assert.calledOnce(enter);
+    });
+  });
+
+  describe("runKeystrokeProcess", () => {
+    const { EventEmitter } = require("events");
+    let spawnStub: sinon.SinonStub;
+    let child: any;
+
+    beforeEach(() => {
+      child = new EventEmitter();
+      child.kill = sandbox.stub();
+      spawnStub = sandbox.stub(require("child_process"), "spawn").returns(child);
+    });
+
+    it("should log an unconfirmed-helper error from direct chat delivery without notifying, but propagate unrelated errors", async () => {
+      const clock = sandbox.useFakeTimers();
+      child.kill.returns(false);
+      const pending = copilotChatCommand["runKeystrokeProcess"]("powershell", []).catch(error => error);
+      await clock.tickAsync(14000);
+      const helperError = await pending;
+      child.emit("exit", 0);
+      const deliver = sandbox.stub(copilotChatCommand, "openChatWithPromptNow" as any).rejects(helperError);
+
+      await copilotChatCommand["openChatWithPrompt"]("prompt");
+      sinon.assert.calledWithMatch(mockLogs.error, "Chat delivery skipped:");
+      sinon.assert.notCalled(vscode.window.showErrorMessage as sinon.SinonStub);
+
+      const unrelated = new Error("unrelated delivery failure");
+      deliver.rejects(unrelated);
+      const actual = await copilotChatCommand["openChatWithPrompt"]("prompt").catch(error => error);
+      expect(actual).to.equal(unrelated);
+    });
+
+    it("should resolve only after the process exits successfully", async () => {
+      let resolved = false;
+      const pending = copilotChatCommand["runKeystrokeProcess"]("powershell", ["-Command", "x"], { windowsHide: true })
+        .then(() => { resolved = true; });
+
+      await Promise.resolve();
+      expect(resolved).to.be.false;
+      child.emit("exit", 0);
+      await pending;
+
+      expect(resolved).to.be.true;
+      sinon.assert.calledWithExactly(spawnStub, "powershell", ["-Command", "x"], { windowsHide: true });
+    });
+
+    it("should reject when the process exits with a non-zero code", async () => {
+      const pending = copilotChatCommand["runKeystrokeProcess"]("powershell", []);
+      child.emit("exit", 1);
+
+      let caught: Error | undefined;
+      try { await pending; } catch (e) { caught = e as Error; }
+      expect(caught?.message).to.equal("powershell keystroke exited with code 1");
+    });
+
+    it("should reject when the process cannot be started", async () => {
+      const pending = copilotChatCommand["runKeystrokeProcess"]("osascript", []);
+      child.emit("error", new Error("spawn osascript ENOENT"));
+
+      let caught: Error | undefined;
+      try { await pending; } catch (e) { caught = e as Error; }
+      expect(caught?.message).to.equal("spawn osascript ENOENT");
+    });
+
+    it("should kill a timed-out process and reject only after it has exited", async () => {
+      const clock = sandbox.useFakeTimers();
+      child.kill.returns(true);
+      const pending = copilotChatCommand["runKeystrokeProcess"]("powershell", []);
+      let caught: Error | undefined;
+      let isSettled = false;
+      const settled = pending.catch((e: Error) => { caught = e; }).finally(() => { isSettled = true; });
+
+      await clock.tickAsync(10000);
+      sinon.assert.calledOnce(child.kill);
+      expect(isSettled).to.be.false;
+
+      child.emit("exit", null, "SIGTERM");
+      await settled;
+      expect(caught?.message).to.equal("powershell keystroke timed out after 10000ms and was stopped");
+    });
+
+    it("should force SIGKILL when the first kill fails, and wait for the exit", async () => {
+      const clock = sandbox.useFakeTimers();
+      child.kill.onFirstCall().returns(false);
+      child.kill.onSecondCall().returns(true);
+      const pending = copilotChatCommand["runKeystrokeProcess"]("powershell", []);
+      let isSettled = false;
+      const settled = pending.catch(() => undefined).finally(() => { isSettled = true; });
+
+      await clock.tickAsync(10000);
+      child.emit("error", new Error("kill EPERM"));
+      await clock.tickAsync(2000);
+      sinon.assert.calledTwice(child.kill);
+      sinon.assert.calledWithExactly(child.kill.secondCall, "SIGKILL");
+      expect(isSettled).to.be.false;
+
+      child.emit("exit", null, "SIGKILL");
+      await settled;
+      expect(isSettled).to.be.true;
+    });
+
+    it("should reject and log when the helper cannot be confirmed stopped", async () => {
+      const clock = sandbox.useFakeTimers();
+      child.kill.returns(false);
+      const pending = copilotChatCommand["runKeystrokeProcess"]("powershell", []);
+      let caught: Error | undefined;
+      const settled = pending.catch((e: Error) => { caught = e; });
+
+      await clock.tickAsync(14000);
+      await settled;
+
+      expect(caught?.message).to.equal("powershell keystroke timed out and its helper could not be confirmed stopped");
+      sinon.assert.calledWithMatch(mockLogs.error, /could not be confirmed stopped/);
+    });
+
+    it("should be awaited by pasteCmd on Windows", async () => {
+      const originalPlatform = process.platform;
+      Object.defineProperty(process, "platform", { value: "win32", writable: true });
+      try {
+        let resolved = false;
+        const pending = copilotChatCommand["pasteCmd"]().then(() => { resolved = true; });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(resolved).to.be.false;
+        child.emit("exit", 0);
+        await pending;
+        expect(resolved).to.be.true;
+        expect(spawnStub.firstCall.args[0]).to.equal("powershell");
+        expect(spawnStub.firstCall.args[1]).to.include("-NoProfile");
+      } finally {
+        Object.defineProperty(process, "platform", { value: originalPlatform, writable: true });
+      }
+    });
+  });
+
   describe("registerCopilotChatCommand", () => {
     it("should register copilot chat command", () => {
       copilotChatCommand.registerCopilotChatCommand();
