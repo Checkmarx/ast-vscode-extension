@@ -248,7 +248,7 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
         [undefined, undefined, false],
       ] as const) {
         const stub = stubDropdown(value, true);
-        expect(getSelfHealingAssistantChoice(), String(value)).to.deep.equal({ assistant, unsupported });
+        expect(getSelfHealingAssistantChoice(), String(value)).to.deep.equal(assistant ? { assistant, unsupported } : { unsupported });
         stub.restore();
       }
     });
@@ -379,7 +379,11 @@ describe("Checkmarx Self-Healing for Claude Code", () => {
       const parse = sandbox.spy(mock.Uri, "parse");
       const openExternal = sandbox.stub(mock.env, "openExternal").resolves(true as any);
       await installCxDevAssistPluginInVsCode(undefined, "claude");
-      expect(warn.firstCall.args).to.deep.equal([selfHealingMessages.installFailedGuideClaude, selfHealingMessages.installationGuideButton]);
+      expect(warn.firstCall.args).to.deep.equal([
+        selfHealingMessages.installFailedGuideClaude,
+        selfHealingMessages.installationGuideButton,
+        selfHealingMessages.showLogsButton,
+      ]);
       expect(openExternal.calledOnce).to.equal(true);
       expect(parse.calledWith(DOC_LINKS.claudePluginUrl)).to.equal(true);
     });

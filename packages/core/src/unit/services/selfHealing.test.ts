@@ -823,7 +823,8 @@ describe("Checkmarx Self-Healing", () => {
         checked = true;
         onConfig?.({ affectsConfiguration: (key: string) => key.endsWith(constants.activateSelfHealing) });
         await flush();
-        expect(checked).to.equal(true);
+        // Self-Healing cannot work without an assistant, so the checkbox is turned off again.
+        expect(checked).to.equal(false);
         expect(show.callCount).to.equal(1);
         expect((show.firstCall.args as any[])[0]).to.equal(selfHealingMessages.installAssistant);
       } finally {
