@@ -22,6 +22,20 @@ import {
 import { AstResult } from "../models/results";
 import { buildScaVulnerabilityString } from "../utils/triage";
 import { applyRemediationFileChanges } from "../utils/remediation/applyRemediationDiff";
+import { GitHubService, RepoInfo } from "../services/githubService";
+import { PullRequestItem } from "../views/pullRequestView/pullRequestProvider";
+
+/** Upper bound for a single CLI / Risks API call made while polling. */
+const CLI_CALL_TIMEOUT_MS = 30_000;
+
+/** Reject if `promise` doesn't settle within `ms`, so a hung call can't stall the poll loop. */
+function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms}ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 /** Payload posted from the AI Triage webview (or passed by other callers). */
 export interface AiTriagePayload {
@@ -138,7 +152,7 @@ export class AiTriageCommand {
       {
         location: vscode.ProgressLocation.Notification,
         title: `${productName}: AI Triage`,
-        cancellable: false,
+        cancellable: true,
       },
       async (progress, token) => {
         const controller = new AbortController();
@@ -159,17 +173,34 @@ export class AiTriageCommand {
             payload,
             controller.signal
           );
+          const baselineRisk = await this.findRisk(
+            service,
+            project.id,
+            payload,
+            submitResultId,
+            controller.signal
+          );
           await service.submitTriage(scan.id, engine, submitResultId, controller.signal);
 
           // AI Triage runs asynchronously (typically up to ~5 minutes). Poll the
           // triage change-log via the CLI path (avoids the info microservice).
           progress.report({ message: `AI Triage running for "${label}"… (this can take a few minutes)` });
           const state = await this.pollTriageState(
+            service,
             project.id,
             payload,
+            submitResultId,
             baseCount,
+            baselineRisk,
             controller.signal
           );
+
+          if (controller.signal.aborted) {
+            vscode.window.showInformationMessage(
+              `${productName}: AI Triage for "${label}" was cancelled. It may still complete on the platform; use Refresh to check.`
+            );
+            return undefined;
+          }
 
           if (!state) {
             vscode.window.showWarningMessage(
@@ -279,7 +310,6 @@ export class AiTriageCommand {
               },
             }
           );
-          progress.report({ message: `Applying AI Remediation changes for "${label}"…` });
           const details = await service.getRemediationDetails(
             scan.id,
             submitResultId,
@@ -287,24 +317,27 @@ export class AiTriageCommand {
           );
           const remediationResult =
             details.results.find((r) => r.resultID === submitResultId) ?? details.results[0];
+          const autoPrUrl = remediationResult.autoPr?.url;
+
+          if (autoPrUrl) {
+            // An auto-PR was created: show it in the PR diff page instead of applying changes locally.
+            vscode.window.showInformationMessage(
+              `${productName}: AI Remediation completed for "${label}". An auto-PR was created.`
+            );
+            await this.openAutoPullRequest(autoPrUrl);
+            return true;
+          }
+
+          progress.report({ message: `Applying AI Remediation changes for "${label}"…` });
           const { applied, failed } = await applyRemediationFileChanges(
             remediationResult.data.file_changes,
             this.logs
           );
 
-          const autoPr = remediationResult.autoPr;
-          const prItem = "Open Pull Request";
-          const hasPr = autoPr?.status === "created" && !!autoPr.url;
-
           if (failed.length === 0) {
-            const choice = await vscode.window.showInformationMessage(
-              `${productName}: AI Remediation completed for "${label}". Updated ${applied.length} file(s).` +
-              (hasPr ? " An auto-PR was created." : ""),
-              ...(hasPr ? [prItem] : [])
+            vscode.window.showInformationMessage(
+              `${productName}: AI Remediation completed for "${label}". Updated ${applied.length} file(s).`
             );
-            if (choice === prItem && autoPr?.url) {
-              vscode.env.openExternal(vscode.Uri.parse(autoPr.url));
-            }
           } else {
             vscode.window.showWarningMessage(
               `${productName}: AI Remediation completed for "${label}", but ${failed.length} file(s) ` +
@@ -318,6 +351,28 @@ export class AiTriageCommand {
         }
       }
     );
+  }
+
+  /**
+   * Opens an auto-created PR in the extension's PR diff page. Falls back to the
+   * browser when the URL isn't a GitHub PR or the PR can't be loaded.
+   */
+  private async openAutoPullRequest(url: string): Promise<void> {
+    const match = /^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/i.exec(url);
+    if (match) {
+      try {
+        const repoInfo: RepoInfo = { owner: match[1], repo: match[2] };
+        const pr = await GitHubService.getInstance().getPullRequest(repoInfo, Number(match[3]));
+        await vscode.commands.executeCommand(
+          commands.openPullRequestDiff,
+          new PullRequestItem(pr, repoInfo)
+        );
+        return;
+      } catch (error) {
+        this.logs.warn(`AI Remediation: could not open auto-PR in diff view, opening in browser: ${error}`);
+      }
+    }
+    void vscode.env.openExternal(vscode.Uri.parse(url));
   }
 
   /**
@@ -390,28 +445,86 @@ export class AiTriageCommand {
         const raw = this.findLoadedResult(payload) as any;
         if (raw) {
           const vulnerabilities = buildScaVulnerabilityString(new AstResult(raw));
-          return (await cx.triageSCAShow(projectId, vulnerabilities, constants.sca)) || [];
+          return (
+            (await withTimeout(
+              cx.triageSCAShow(projectId, vulnerabilities, constants.sca),
+              CLI_CALL_TIMEOUT_MS,
+              "triageSCAShow"
+            )) || []
+          );
         }
+        this.logs.debug(
+          `[AI Triage] SCA result not found in loaded results (similarityId=${payload.similarityId}); ` +
+          `change-log unavailable, relying on Risks API`
+        );
         return [];
       }
-      return (await cx.triageShow(projectId, payload.similarityId, payload.resultType)) || [];
+      return (
+        (await withTimeout(
+          cx.triageShow(projectId, payload.similarityId, payload.resultType),
+          CLI_CALL_TIMEOUT_MS,
+          "triageShow"
+        )) || []
+      );
     } catch (error) {
       this.logs.warn(`AI Triage: could not read triage changes: ${error}`);
       return [];
     }
   }
 
-  /** Poll the triage change-log until a new AI predicate appears or it times out. */
-  private async pollTriageState(
+  /** Find the Risks API item for `resultId` (the platform risk `id`/hash), if any. */
+  private async findRisk(
+    service: AiTriageService,
     projectId: string,
     payload: AiTriagePayload,
+    resultId: string,
+    signal: AbortSignal
+  ): Promise<Record<string, unknown> | undefined> {
+    try {
+      const keys = new Set(
+        [resultId, payload.resultId, payload.similarityId]
+          .filter((k) => !!k)
+          .map((k) => k.toLowerCase())
+      );
+      const risks = await withTimeout(
+        service.getRisks(projectId, undefined, signal),
+        CLI_CALL_TIMEOUT_MS,
+        "Risks API"
+      );
+      const matches = (fields: unknown[]) => (r: Record<string, unknown>) =>
+        fields.some((f) => typeof r[f as string] === "string" && keys.has((r[f as string] as string).toLowerCase()));
+      // Prefer the exact risk id/hash over looser keys (riskName/CVE can repeat across packages).
+      return (
+        risks.find(matches(["id", "hash"])) ??
+        risks.find(matches(["groupId", "similarityId", "riskName"]))
+      );
+    } catch (error) {
+      this.logs.debug(`[AI Triage] risks lookup failed: ${error}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * Poll until the AI triage lands or it times out. Primary signal is a new
+   * predicate in the triage change-log; fallback (needed when the change-log
+   * can't be read, e.g. an SCA finding not in the loaded results) is the Risks
+   * API reporting a different `state` or `stateChangedBy` than the baseline.
+   */
+  private async pollTriageState(
+    service: AiTriageService,
+    projectId: string,
+    payload: AiTriagePayload,
+    submitResultId: string,
     baseCount: number,
+    baselineRisk: Record<string, unknown> | undefined,
     signal: AbortSignal
   ): Promise<string | undefined> {
     const deadline = Date.now() + 6 * 60 * 1000; // ~6 minutes
     const intervalMs = 4000;
-    // eslint-disable-next-line no-constant-condition
-    while (true) {
+    const riskCheckEvery = 3; // Risks API is a bulk call; poll it less often
+    const baseState = String(baselineRisk?.state ?? "");
+    const baseBy = String(baselineRisk?.stateChangedBy ?? "").toLowerCase();
+    for (let attempt = 0; ; attempt++) {
       if (signal.aborted) {
         return undefined;
       }
@@ -419,6 +532,21 @@ export class AiTriageCommand {
       if (changes.length > baseCount && changes[0]) {
         return changes[0].State ?? changes[0].state;
       }
+
+      let riskState = "";
+      if (attempt % riskCheckEvery === 0) {
+        const risk = await this.findRisk(service, projectId, payload, submitResultId, signal);
+        riskState = String(risk?.state ?? "");
+        const by = String(risk?.stateChangedBy ?? "").toLowerCase();
+        if (risk && riskState && (riskState !== baseState || (by === "ai" && baseBy !== "ai"))) {
+          return riskState;
+        }
+      }
+      this.logs.debug(
+        `[AI Triage] poll #${attempt}: changeLog=${changes.length}/${baseCount} ` +
+        `riskState=${riskState || "n/a"}`
+      );
+
       if (Date.now() >= deadline) {
         return undefined;
       }

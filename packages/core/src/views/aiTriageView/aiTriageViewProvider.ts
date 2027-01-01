@@ -254,6 +254,32 @@ export function buildRiskNameMapFromRisks(
   return map;
 }
 
+/**
+ * Build a state-display map from the Risks API response (`state`), keyed by every
+ * plausible identifier (see {@link riskLookupKeys}). The Risks API holds the live
+ * platform state (e.g. PROPOSED_NOT_EXPLOITABLE after an AI triage), whereas the
+ * scan results file only carries the state captured at scan time.
+ */
+export function buildStateMapFromRisks(
+  risks: Array<Record<string, unknown>> | undefined
+): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const item of risks || []) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+    const stateDisplay = toStateDisplay(typeof item.state === "string" ? item.state : undefined);
+    if (!stateDisplay) {
+      continue;
+    }
+    const riskName = String(item.riskName ?? item.risk_name ?? "").trim();
+    for (const key of riskLookupKeys(item, riskName)) {
+      map[key] = stateDisplay;
+    }
+  }
+  return map;
+}
+
 const ENGINE_LABEL: Record<string, string> = { sast: "SAST", sca: "SCA" };
 
 /** Sliders/filter icon reused from the risk management view for visual consistency. */
@@ -291,6 +317,12 @@ export function sourceBadgeHtml(source: "AI" | "Manual"): string {
     : `<span class="src-manual" title="Triaged manually">Manual</span>`;
 }
 
+/** Inner HTML for the "State" cell (completed icon + state label). */
+export function stateCellHtml(stateDisplay: string, isDecided: boolean): string {
+  const doneIcon = isDecided ? `<span class="ai-done" title="Triaged">✦</span> ` : "";
+  return `${doneIcon}${escapeHtml(stateDisplay)}`;
+}
+
 function renderSourceCell(row: AiTriageRow, source: string | undefined): string {
   if (source === "AI" || source === "Manual") {
     return sourceBadgeHtml(source);
@@ -324,9 +356,6 @@ function renderRow(
   const riskName = row.riskName || riskNameBySimilarity[row.similarityId] || "";
 
   const isDecided = triagedIds.has(row.similarityId) || isTriagedState(row.stateDisplay);
-  const doneIcon = isDecided
-    ? `<span class="ai-done" title="Triaged">✦</span> `
-    : "";
   return `<tr data-similarity="${escapeHtml(row.similarityId)}" data-payload="${encoded}" data-engine="${escapeHtml(row.engine)}">
     <td><span class="badge ${sevClass}">${escapeHtml(row.severity || "N/A")}</span></td>
     <td><span class="badge engine">${escapeHtml(row.engine.toUpperCase())}</span></td>
@@ -334,7 +363,7 @@ function renderRow(
     <td class="name" title="${escapeHtml(row.name + (row.description ? " — " + row.description : ""))}">
       <span class="vname">${escapeHtml(row.name)}</span>${row.description ? `<span class="vdesc">${escapeHtml(row.description)}</span>` : ""}
     </td>
-    <td class="state">${doneIcon}${escapeHtml(row.stateDisplay)}</td>
+    <td class="state" data-sim="${escapeHtml(row.similarityId)}">${stateCellHtml(row.stateDisplay, isDecided)}</td>
     <td class="source" data-sim="${escapeHtml(row.similarityId)}">${renderSourceCell(row, source)}</td>
 
   </tr>`;
@@ -377,7 +406,7 @@ export function buildAiTriageHtml(params: {
   } else if (!projectName || !scanId) {
     body = `<div class="message">Select a project and scan in the Checkmarx One Results view to see triage-able SAST/SCA findings.</div>`;
   } else if (!isLatestScan) {
-    body = `<div class="message">AI Triage and Remediation is only available for the latest scan. Select the latest scan for this project/branch in the Checkmarx One Results view.</div>`;
+    body = `<div class="message">Risk Orchestration is only available for the latest scan. Select the latest scan for this project/branch in the Checkmarx One Results view.</div>`;
   } else if (rows.length === 0) {
     body = `<div class="message">No SAST or SCA findings available to triage for the selected scan.</div>`;
   } else {
@@ -402,7 +431,7 @@ export function buildAiTriageHtml(params: {
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="${csp}" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>${escapeHtml(productName)} AI Triage and Remediation</title>
+    <title>${escapeHtml(productName)} Risk Orchestration</title>
   <style>
     body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); padding: 6px 8px; font-size: 12px; }
     .details-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; }
@@ -584,6 +613,19 @@ export function buildAiTriageHtml(params: {
         if (cell && m.html){ cell.innerHTML = m.html; }
         applyFilters();
       }
+            else if (m.command === 'setState'){
+        const cell = document.querySelector('td.state[data-sim="' + cssEsc(m.similarityId) + '"]');
+        if (cell && m.html){ cell.innerHTML = m.html; }
+        const tr = cell && cell.closest('tr');
+        if (tr && m.stateDisplay){
+          try {
+            const p = JSON.parse(tr.getAttribute('data-payload'));
+            p.currentState = m.stateDisplay;
+            tr.setAttribute('data-payload', JSON.stringify(p));
+          } catch(e){}
+        }
+        applyFilters();
+      }
             else if (m.command === 'setRiskName'){
         const cell = document.querySelector('td.riskname[data-sim="' + cssEsc(m.similarityId) + '"]');
         if (cell && m.riskName){
@@ -613,6 +655,8 @@ export class AiTriageViewProvider implements vscode.WebviewViewProvider {
   private readonly sourceCache = new Map<string, "AI" | "Manual">();
   /** similarityId -> riskName, resolved lazily from the Risks API. */
   private readonly riskNameCache = new Map<string, string>();
+  /** similarityId -> live state display, resolved lazily from the Risks API. */
+  private readonly stateCache = new Map<string, string>();
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -656,6 +700,11 @@ export class AiTriageViewProvider implements vscode.WebviewViewProvider {
           this.detailResults = astResults;
           this.rows = mapResultsToRows(astResults);
           for (const row of this.rows) {
+            // Prefer the live platform state (Risks API) over the scan-time state.
+            const liveState = this.stateCache.get(row.similarityId);
+            if (liveState) {
+              row.stateDisplay = liveState;
+            }
             this.logs.debug(
               `[AI Triage] row loaded: engine=${row.engine} severity=${row.severity} ` +
               `resultId=${row.resultId} similarityId=${row.similarityId} alternateId=${row.alternateId} name=${row.name}`
@@ -718,6 +767,7 @@ export class AiTriageViewProvider implements vscode.WebviewViewProvider {
   public markTriaged(similarityId: string, stateDisplay: string): void {
     this.triagedIds.add(similarityId);
     this.sourceCache.set(similarityId, "AI");
+    this.stateCache.set(similarityId, stateDisplay);
     const row = this.rows.find((r) => r.similarityId === similarityId);
     if (row) {
       row.stateDisplay = stateDisplay;
@@ -755,6 +805,7 @@ export class AiTriageViewProvider implements vscode.WebviewViewProvider {
 
       const map = buildSourceMapFromRisks(items);
       const riskNameMap = buildRiskNameMapFromRisks(items);
+      const stateMap = buildStateMapFromRisks(items);
       let sourceMatched = 0;
       let riskNameMatched = 0;
       for (const row of this.rows) {
@@ -767,6 +818,23 @@ export class AiTriageViewProvider implements vscode.WebviewViewProvider {
             similarityId: row.similarityId,
             html: sourceBadgeHtml(source),
           });
+        }
+
+        const liveState = lookupByRow(stateMap, row);
+        if (liveState) {
+          this.stateCache.set(row.similarityId, liveState);
+          if (liveState !== row.stateDisplay) {
+            row.stateDisplay = liveState;
+            this.view?.webview.postMessage({
+              command: "setState",
+              similarityId: row.similarityId,
+              stateDisplay: liveState,
+              html: stateCellHtml(
+                liveState,
+                this.triagedIds.has(row.similarityId) || isTriagedState(liveState)
+              ),
+            });
+          }
         }
 
         const riskName = lookupByRow(riskNameMap, row);

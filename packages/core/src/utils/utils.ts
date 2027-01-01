@@ -193,12 +193,59 @@ export async function getResultsJson() {
   const resultJsonPath = getResultsFilePath();
   if (fs.existsSync(resultJsonPath)) {
     return JSON.parse(
-      fs
-        .readFileSync(resultJsonPath, "utf-8")
-        .replace(/:([0-9]{15,}),/g, ':"$1",')
+      quoteLargeIntegers(fs.readFileSync(resultJsonPath, "utf-8"))
     );
   }
   return { results: [] };
+}
+
+const LARGE_INTEGER = /^[0-9]{15,}$/;
+const NUMBER_CHAR = /[-+.0-9eE]/;
+
+/**
+ * Creates a stateful function that wraps integer literals with 15+ digits in quotes
+ * (they exceed Number.MAX_SAFE_INTEGER precision). It only touches JSON tokens outside
+ * of string values, and keeps its state across chunks so it is safe for streamed input.
+ * Call the returned function with `final = true` on the last chunk to flush.
+ */
+function createLargeIntegerQuoter(): (chunk: string, final?: boolean) => string {
+  let inString = false;
+  let escaped = false;
+  let pendingNumber = "";
+
+  const flushNumber = (): string => {
+    const token = pendingNumber;
+    pendingNumber = "";
+    return LARGE_INTEGER.test(token) ? `"${token}"` : token;
+  };
+
+  return (chunk: string, final = false): string => {
+    let out = "";
+    for (const ch of chunk) {
+      if (inString) {
+        out += ch;
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+      } else if (NUMBER_CHAR.test(ch)) {
+        pendingNumber += ch;
+      } else {
+        out += flushNumber() + ch;
+        if (ch === '"') {
+          inString = true;
+        }
+      }
+    }
+    return final ? out + flushNumber() : out;
+  };
+}
+
+export function quoteLargeIntegers(text: string): string {
+  return createLargeIntegerQuoter()(text, true);
 }
 
 export function readResultsFromFile(
@@ -214,12 +261,13 @@ export function readResultsFromFile(
     const results: CxResult[] = [];
     const stream = fs.createReadStream(resultJsonPath, { encoding: "utf-8" });
 
+    const quote = createLargeIntegerQuoter();
     const transformStream = new Transform({
       transform(chunk, encoding, callback) {
-        const transformed = chunk
-          .toString()
-          .replace(/:([0-9]{15,}),/g, ':"$1",');
-        callback(null, transformed);
+        callback(null, quote(chunk.toString()));
+      },
+      flush(callback) {
+        callback(null, quote("", true));
       },
     });
 

@@ -1065,7 +1065,7 @@
         {
           "id": "ast-results.aiTriage",
           "type": "webview",
-          "name": "AI Triage and AI Remediation"
+          "name": "Risk Orchestration"
         }
       ]
     },
@@ -1085,7 +1085,7 @@
         },
         {
           "id": "checkmarxAiTriage",
-          "title": "AI Triage and AI Remediation",
+          "title": "Risk Orchestration",
           "icon": "media/cx-icon.svg"
         }
       ]
